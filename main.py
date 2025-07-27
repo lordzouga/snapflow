@@ -329,7 +329,7 @@ def prepare_marketplace_submission(marketplace_client, ami_id):
                                     {
                                         'Id': ami_id,
                                         'Region': 'eu-north-1',
-                                        'AccessRoleArn': 'arn:aws:iam::YOUR_ACCOUNT:role/Marketplace_AMI_Role'
+                                        'AccessRoleArn': 'arn:aws:iam::YOUR_ACCOUNT:role/AMIMarketplaceRole'
                                     }
                                 ]
                             }
@@ -363,7 +363,7 @@ def complete_marketplace_workflow():
     # Prerequisites before submission:
     print("""
     REQUIRED PRE-SUBMISSION STEPS:
-    1. Create IAM role: Marketplace_AMI_Role with ARN below
+    1. Create IAM role: AMIMarketplaceRole with ARN below
        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"aws-marketplace.amazonaws.com"},"Action":"sts:AssumeRole"}]}
     2. Set AWS Marketplace seller profile at: https://aws.amazon.com/marketplace/management/tours/
     3. Create product listing via: aws marketplace-catalog start-change-set
@@ -373,9 +373,9 @@ def complete_marketplace_workflow():
 
 def create_marketplace_ami_role(iam_client: IAMClient):
     """
-    Creates the Marketplace_AMI_Role IAM role required for marketplace submissions.
+    Creates the AMIMarketplaceRole IAM role and attaches the AWSMarketplaceAMIIngestion policy.
     """
-    role_name = "Marketplace_AMI_Role"
+    role_name = "AMIMarketplaceRole"
 
     # Trust policy for the AWS Marketplace
     assume_role_policy_document = json.dumps({
@@ -384,7 +384,7 @@ def create_marketplace_ami_role(iam_client: IAMClient):
             {
                 "Effect": "Allow",
                 "Principal": {
-                    "Service": "aws-marketplace.amazonaws.com"
+                    "Service": "assets.marketplace.amazonaws.com"
                 },
                 "Action": "sts:AssumeRole"
             }
@@ -396,21 +396,29 @@ def create_marketplace_ami_role(iam_client: IAMClient):
         try:
             iam_client.get_role(RoleName=role_name)
             print(f"IAM role '{role_name}' already exists.")
-            return True
         except ClientError as e:
-            if e.response['Error']['Code'] != 'NoSuchEntity':
-                raise e
+            if e.response['Error']['Code'] == 'NoSuchEntity':
+                # Create the role if it doesn't exist
+                iam_client.create_role(
+                    RoleName=role_name,
+                    AssumeRolePolicyDocument=assume_role_policy_document,
+                    Description="Gives AWS Marketplace permission to access and validate your AMIs"
+                )
+                print(f"Successfully created IAM role: {role_name}")
+            else:
+                # Re-raise other errors
+                raise
 
-        # Create the role
-        iam_client.create_role(
+        # Attach the AWSMarketplaceAMIIngestion policy
+        policy_arn = "arn:aws:iam::aws:policy/AWSMarketplaceAMIIngestion"
+        iam_client.attach_role_policy(
             RoleName=role_name,
-            AssumeRolePolicyDocument=assume_role_policy_document,
-            Description="Gives AWS Marketplace permission to access and validate your AMIs"
+            PolicyArn=policy_arn
         )
-        print(f"Successfully created IAM role: {role_name}")
+        print(f"Successfully attached policy {policy_arn} to role {role_name}")
         return True
     except ClientError as e:
-        print(f"Error creating IAM role '{role_name}': {e}")
+        print(f"Error creating role or attaching policy: {e}")
         return False
 
 
