@@ -1,0 +1,12 @@
+[project]
+name = "snapflow"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.39.9",
+    "fastapi>=0.116.1",
+    "mypy>=1.17.0",
+    "types-boto3[ec2,iam,marketplace-catalog]>=1.39.12",
+]
