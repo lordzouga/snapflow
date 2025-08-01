@@ -5,6 +5,7 @@ import json
 from botocore.exceptions import ClientError
 from types_boto3_ec2 import EC2Client
 from types_boto3_iam import IAMClient
+from types_boto3_s3 import S3Client
 from types_boto3_marketplace_catalog import MarketplaceCatalogClient
 import local
 
@@ -92,6 +93,18 @@ def create_ec2_instance(ec2_client: EC2Client, ami_id, instance_type, key_name, 
         return None
 
 
+def get_session(region_name: str = local.region_name) -> boto3.Session:
+    """
+    Create and return a boto3 Session.
+    If region_name is not provided, use the default region from the session.
+    """
+    return boto3.Session(
+        aws_access_key_id=local.aws_access_key_id,
+        aws_secret_access_key=local.aws_secret_access_key,
+        region_name=region_name
+    )
+
+
 def get_latest_rhel9_ami(ec2_client: EC2Client, region: str = None):
     """
     Get the latest RHEL 9 AMI ID for the specified region.
@@ -100,7 +113,7 @@ def get_latest_rhel9_ami(ec2_client: EC2Client, region: str = None):
     try:
         # If region is specified, create a new client for that region
         if region and region != ec2_client.meta.region_name:
-            session = boto3.Session(region_name=region)
+            session = get_session(region)
             ec2_client = session.client('ec2')
 
         # Red Hat's AWS account ID
@@ -237,11 +250,7 @@ def get_ec2_client(region_name: str) -> EC2Client:
     Create and return a boto3 EC2 client.
     If region_name is not provided, use the default region from the session.
     """
-    session = boto3.Session(
-        aws_access_key_id=local.aws_access_key_id,
-        aws_secret_access_key=local.aws_secret_access_key,
-        region_name=region_name
-    )
+    session = get_session(region_name)
     return session.client('ec2', region_name=region_name)
 
 
@@ -273,6 +282,104 @@ def create_ami_from_instance(ec2_client: EC2Client, instance_id: str, ami_name: 
     except Exception as e:
         print(f"Error creating AMI: {e}")
         raise
+
+
+def get_s3_client() -> S3Client:
+    """
+    Create and return an S3 client
+    Uses the session credentials from get_session().
+    """
+    session = get_session()
+    return session.client('s3')
+
+
+def create_s3_bucket(s3_client: S3Client, bucket_name: str) -> bool:
+    """Create an S3 bucket using provided client
+
+    Args:
+        s3_client: Initialized boto3 S3 client
+        bucket_name: Name for the new bucket
+
+    Returns:
+        bool: True if created successfully, False otherwise
+    """
+    try:
+        # Get region from client
+        region = s3_client.meta.region_name
+
+        # us-east-1 is special case that doesn't need LocationConstraint
+        if region == 'us-east-1':
+            s3_client.create_bucket(Bucket=bucket_name)
+        else:
+            s3_client.create_bucket(
+                Bucket=bucket_name,
+                CreateBucketConfiguration={'LocationConstraint': region}
+            )
+
+        # Remove blocking public access to allow public read access
+        s3_client.put_public_access_block(
+            Bucket=bucket_name,
+            PublicAccessBlockConfiguration={
+                'BlockPublicAcls': False,
+                'IgnorePublicAcls': False,
+                'BlockPublicPolicy': False,
+                'RestrictPublicBuckets': False
+            }
+        )
+
+        # Set Object Ownership to allow ACLs
+        s3_client.put_bucket_ownership_controls(
+            Bucket=bucket_name,
+            OwnershipControls={
+                'Rules': [
+                    {
+                        'ObjectOwnership': 'ObjectWriter'
+                    }
+                ]
+            }
+        )
+        print(f"Successfully created bucket: {bucket_name}")
+        return True
+    except ClientError as e:
+        error_code = e.response['Error']['Code']
+        print(f"Error creating bucket {bucket_name}: {error_code} - {e}")
+        return False
+    except Exception as e:
+        print(f"Unexpected error creating bucket {bucket_name}: {e}")
+        return False
+
+
+def upload_file_to_s3(s3_client: S3Client, file_path, bucket_name, object_name=None):
+    if object_name is None:
+        object_name = os.path.basename(file_path)
+
+    # Determine content type based on file extension
+    content_type = 'binary/octet-stream'  # default
+    if file_path.lower().endswith('.jpeg') or file_path.lower().endswith('.jpg'):
+        content_type = 'image/jpeg'
+    elif file_path.lower().endswith('.png'):
+        content_type = 'image/png'
+    elif file_path.lower().endswith('.gif'):
+        content_type = 'image/gif'
+
+    try:
+        # Upload file with content type and ACL
+        s3_client.upload_file(
+            file_path,
+            bucket_name,
+            object_name,
+            ExtraArgs={
+                'ContentType': content_type,
+                'ACL': 'public-read'
+            }
+        )
+        print(
+            f'File {file_path} uploaded to {bucket_name} with content type {content_type}')
+        print(f'File {object_name} is now publicly accessible')
+    except ClientError as e:
+        print(f'Error uploading file: {e}')
+        return False
+    return True
 
 
 def main():
@@ -344,33 +451,6 @@ def prepare_marketplace_submission(marketplace_client, ami_id):
         return None
 
 
-def complete_marketplace_workflow():
-    """
-    Complete marketplace publishing workflow
-    """
-    ec2_client = get_ec2_client('eu-north-1')
-
-    # 1. Create and prepare AMI
-    ami_id = create_ami_from_instance(
-        ec2_client, 'i-0b5ff31a8ec105430', 'reup-marketplace-ami')
-
-    # 2. Create marketplace client (requires IAM role)
-    marketplace = boto3.client('marketplace-catalog')
-
-    # 3. Standard submission path
-    print("Submitting to AWS Marketplace...")
-
-    # Prerequisites before submission:
-    print("""
-    REQUIRED PRE-SUBMISSION STEPS:
-    1. Create IAM role: AMIMarketplaceRole with ARN below
-       {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"aws-marketplace.amazonaws.com"},"Action":"sts:AssumeRole"}]}
-    2. Set AWS Marketplace seller profile at: https://aws.amazon.com/marketplace/management/tours/
-    3. Create product listing via: aws marketplace-catalog start-change-set
-    4. Complete security scans via marketplace console
-    """)
-
-
 def create_marketplace_ami_role(iam_client: IAMClient):
     """
     Creates the AMIMarketplaceRole IAM role and attaches the AWSMarketplaceAMIIngestion policy.
@@ -422,21 +502,31 @@ def create_marketplace_ami_role(iam_client: IAMClient):
         return False
 
 
+def get_marketplace_client() -> MarketplaceCatalogClient:
+    """
+    Create and return a boto3 Marketplace client.
+    """
+    session = get_session()
+    return session.client('marketplace-catalog')
+
+
 def get_iam_client() -> IAMClient:
     """
     Create and return a boto3 IAM client.
     """
-    session = boto3.Session(
-        aws_access_key_id=local.aws_access_key_id,
-        aws_secret_access_key=local.aws_secret_access_key,
-    )
+    session = get_session()
     return session.client('iam')
 
 
 if __name__ == "__main__":
     # To create the role, uncomment the following lines:
-    iam_client = get_iam_client()
-    create_marketplace_ami_role(iam_client)
+    # iam_client = get_iam_client()
+    # create_marketplace_ami_role(iam_client)
+
+    s3_client = get_s3_client()
+    bucket_name = 'zolalogodbucket'
+    if create_s3_bucket(s3_client, bucket_name):
+        upload_file_to_s3(s3_client, 'testimage.jpeg', bucket_name)
 
     # To run the main EC2 instance creation logic:
     # main()

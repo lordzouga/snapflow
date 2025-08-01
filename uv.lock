@@ -239,7 +239,7 @@ dependencies = [
     { name = "boto3" },
     { name = "fastapi" },
     { name = "mypy" },
-    { name = "types-boto3", extra = ["ec2", "iam", "marketplace-catalog"] },
+    { name = "types-boto3", extra = ["ec2", "iam", "marketplace-catalog", "s3"] },
 ]
 
 [package.metadata]
@@ -247,7 +247,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.39.9" },
     { name = "fastapi", specifier = ">=0.116.1" },
     { name = "mypy", specifier = ">=1.17.0" },
-    { name = "types-boto3", extras = ["ec2", "iam", "marketplace-catalog"], specifier = ">=1.39.12" },
+    { name = "types-boto3", extras = ["ec2", "iam", "marketplace-catalog", "s3"], specifier = ">=1.39.12" },
 ]
 
 [[package]]
@@ -304,6 +304,9 @@ iam = [
 marketplace-catalog = [
     { name = "types-boto3-marketplace-catalog" },
 ]
+s3 = [
+    { name = "types-boto3-s3" },
+]
 
 [[package]]
 name = "types-boto3-ec2"
@@ -330,6 +333,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/81/5b/25de22e3396c2ed209045170f4e41b27e2ec2f400240f34f7b22c318bd22/types_boto3_marketplace_catalog-1.39.0.tar.gz", hash = "sha256:02cfd9368e968bcfea4b838ce9713d48ec621d711941fb43bf6456320950ae47", size = 21084, upload-time = "2025-06-30T19:42:27.148Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2c/21/28f58a7563963cf71b72d6ce2730eea86a3c36de5603a6eebe012e45b028/types_boto3_marketplace_catalog-1.39.0-py3-none-any.whl", hash = "sha256:cf180b1feed098001f238fb315d53e62c074631916ad45c74d05dd7d6b0009a0", size = 28723, upload-time = "2025-06-30T19:42:25.363Z" },
+]
+
+[[package]]
+name = "types-boto3-s3"
+version = "1.39.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/68/184e6cf84d6e2f7bb54a8bdc01b3a23ab4b99db0b8c1cc02fdb529d10420/types_boto3_s3-1.39.5.tar.gz", hash = "sha256:34150a4ee656b74e939962869e8b73f29e9dcc7511b0102215f27e004bcbdc72", size = 75545, upload-time = "2025-07-15T22:39:12.201Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c7/10/3c8867dcc9f7dc70f0664389aca96ea149af89dd87acd62b330fb05fd8d4/types_boto3_s3-1.39.5-py3-none-any.whl", hash = "sha256:c49e103249f03948589387537a7964a30e50c3e971d0f2a9600fa3766406b196", size = 82504, upload-time = "2025-07-15T22:39:10.207Z" },
 ]
 
 [[package]]
