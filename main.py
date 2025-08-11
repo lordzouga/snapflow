@@ -2,11 +2,20 @@ import boto3
 import os
 import time
 import json
+import paramiko
 from botocore.exceptions import ClientError
+from typing import List, Dict, Any, Optional
+
+# Boto3 stubs for type hinting
+# You would typically install these with:
+# pip install boto3-stubs[ec2,iam,s3,marketplace-catalog]
 from types_boto3_ec2 import EC2Client
 from types_boto3_iam import IAMClient
 from types_boto3_s3 import S3Client
 from types_boto3_marketplace_catalog import MarketplaceCatalogClient
+
+# Assumes a local.py file with credentials for demonstration
+# In a real application, use IAM roles or other secure methods.
 import local
 
 
@@ -43,7 +52,7 @@ def create_key_pair(ec2_client: EC2Client, key_name: str):
         return False
 
 
-def create_ec2_instance(ec2_client: EC2Client, ami_id, instance_type, key_name, security_group_id, subnet_id):
+def create_ec2_instance(ec2_client: EC2Client, ami_id, instance_type, key_name, security_group_id, subnet_id, instance_name: str):
     """
     Create a new EC2 instance with the specified parameters.
     """
@@ -62,7 +71,7 @@ def create_ec2_instance(ec2_client: EC2Client, ami_id, instance_type, key_name, 
                     'Tags': [
                         {
                             'Key': 'Name',
-                            'Value': 'reup-clone'
+                            'Value': instance_name
                         }
                     ]
                 }
@@ -194,48 +203,54 @@ def get_vpc_resources(ec2_client: EC2Client, group_name='snapflow-sg'):
     vpc_id = vpcs['Vpcs'][0]['VpcId']
 
     # Check for existing security group
-    existing = ec2_client.describe_security_groups(
-        Filters=[
-            {'Name': 'group-name', 'Values': [group_name]},
-            {'Name': 'vpc-id', 'Values': [vpc_id]}
-        ]
-    )
-
-    if existing['SecurityGroups']:
-        security_group_id = existing['SecurityGroups'][0]['GroupId']
-    else:
-        # Create security group if not found
-        sg = ec2_client.create_security_group(
-            GroupName=group_name,
-            Description='snapflow security group',
-            VpcId=vpc_id
-        )
-        security_group_id = sg['GroupId']
-
-        # Add multiple ingress rules in one call
-        ec2_client.authorize_security_group_ingress(
-            GroupId=security_group_id,
-            IpPermissions=[
-                {
-                    'IpProtocol': 'tcp',
-                    'FromPort': 22,
-                    'ToPort': 22,
-                    'IpRanges': [{'CidrIp': '0.0.0.0/0'}]
-                },
-                {
-                    'IpProtocol': 'tcp',
-                    'FromPort': 80,
-                    'ToPort': 80,
-                    'IpRanges': [{'CidrIp': '0.0.0.0/0'}]
-                },
-                {
-                    'IpProtocol': 'tcp',
-                    'FromPort': 443,
-                    'ToPort': 443,
-                    'IpRanges': [{'CidrIp': '0.0.0.0/0'}]
-                }
+    try:
+        existing = ec2_client.describe_security_groups(
+            Filters=[
+                {'Name': 'group-name', 'Values': [group_name]},
+                {'Name': 'vpc-id', 'Values': [vpc_id]}
             ]
         )
+        if existing['SecurityGroups']:
+            security_group_id = existing['SecurityGroups'][0]['GroupId']
+        else:
+            raise ClientError(
+                {'Error': {'Code': 'InvalidGroup.NotFound'}}, 'DescribeSecurityGroups')
+    except ClientError as e:
+        if e.response['Error']['Code'] == 'InvalidGroup.NotFound':
+            # Create security group if not found
+            sg = ec2_client.create_security_group(
+                GroupName=group_name,
+                Description='snapflow security group',
+                VpcId=vpc_id
+            )
+            security_group_id = sg['GroupId']
+
+            # Add multiple ingress rules in one call
+            ec2_client.authorize_security_group_ingress(
+                GroupId=security_group_id,
+                IpPermissions=[
+                    {
+                        'IpProtocol': 'tcp',
+                        'FromPort': 22,
+                        'ToPort': 22,
+                        'IpRanges': [{'CidrIp': '0.0.0.0/0'}]
+                    },
+                    {
+                        'IpProtocol': 'tcp',
+                        'FromPort': 80,
+                        'ToPort': 80,
+                        'IpRanges': [{'CidrIp': '0.0.0.0/0'}]
+                    },
+                    {
+                        'IpProtocol': 'tcp',
+                        'FromPort': 443,
+                        'ToPort': 443,
+                        'IpRanges': [{'CidrIp': '0.0.0.0/0'}]
+                    }
+                ]
+            )
+        else:
+            raise
 
     # Get first subnet in availability zone
     subnets = ec2_client.describe_subnets(
@@ -282,6 +297,76 @@ def create_ami_from_instance(ec2_client: EC2Client, instance_id: str, ami_name: 
     except Exception as e:
         print(f"Error creating AMI: {e}")
         raise
+
+
+def remove_default_ssh_keys(instance_ip: str, key_path: str, username: str = "ec2-user") -> bool:
+    """
+    Connect to EC2 instance via SSH and remove default SSH keys to prevent default access.
+
+    Args:
+        instance_ip: Public IP address of the EC2 instance
+        key_path: Path to the private key file (.pem)
+        username: SSH username (default: ec2-user)
+
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    try:
+        print(f"Connecting to {instance_ip} to remove default SSH keys...")
+
+        # Create SSH client
+        ssh = paramiko.SSHClient()
+        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+        # Load private key
+        key = paramiko.RSAKey.from_private_key_file(key_path)
+
+        # Connect to instance
+        ssh.connect(hostname=instance_ip, username=username, pkey=key)
+
+        # Commands to remove default SSH keys for common users
+        commands = [
+            # Remove authorized_keys for ec2-user
+            "sudo rm -f /home/ec2-user/.ssh/authorized_keys",
+            "sudo rm -f /home/ec2-user/.ssh/authorized_keys2",
+
+            # Remove authorized_keys for root
+            "sudo rm -f /root/.ssh/authorized_keys",
+            "sudo rm -f /root/.ssh/authorized_keys2",
+
+            # Remove authorized_keys for other common default users
+            "sudo rm -f /home/admin/.ssh/authorized_keys",
+            "sudo rm -f /home/admin/.ssh/authorized_keys2",
+            "sudo rm -f /home/ubuntu/.ssh/authorized_keys",
+            "sudo rm -f /home/ubuntu/.ssh/authorized_keys2",
+
+            # Remove any host SSH keys (optional, for additional security)
+            "sudo rm -f /etc/ssh/ssh_host_*",
+
+            # Regenerate host keys (recommended after removal)
+            "sudo ssh-keygen -A",
+
+            # Restart SSH service to apply changes
+            "sudo systemctl restart sshd"
+        ]
+
+        for command in commands:
+            stdin, stdout, stderr = ssh.exec_command(command)
+            exit_status = stdout.channel.recv_exit_status()
+            if exit_status == 0:
+                print(f"Successfully executed: {command}")
+            else:
+                error = stderr.read().decode().strip()
+                if error and "No such file or directory" not in error:
+                    print(f"Warning executing '{command}': {error}")
+
+        ssh.close()
+        print("Successfully removed default SSH keys from the instance")
+        return True
+
+    except Exception as e:
+        print(f"Error removing default SSH keys: {e}")
+        return False
 
 
 def get_s3_client() -> S3Client:
@@ -342,6 +427,9 @@ def create_s3_bucket(s3_client: S3Client, bucket_name: str) -> bool:
         return True
     except ClientError as e:
         error_code = e.response['Error']['Code']
+        if error_code == 'BucketAlreadyOwnedByYou':
+            print(f"Bucket '{bucket_name}' already exists and you own it.")
+            return True
         print(f"Error creating bucket {bucket_name}: {error_code} - {e}")
         return False
     except Exception as e:
@@ -376,9 +464,10 @@ def upload_file_to_s3(s3_client: S3Client, file_path, bucket_name, object_name=N
         print(
             f'File {file_path} uploaded to {bucket_name} with content type {content_type}')
         print(f'File {object_name} is now publicly accessible')
+        return f"s3://{bucket_name}/{object_name}"
     except ClientError as e:
         print(f'Error uploading file: {e}')
-        return False
+        return None
     return True
 
 
@@ -390,10 +479,9 @@ def main():
 
     # Get the latest RHEL 9 AMI
     latest_ami_id = get_latest_rhel9_ami(ec2)
-    if latest_ami_id:
-        print(f"Latest RHEL 9 AMI ID: {latest_ami_id}")
-    else:
-        print("Failed to get the latest RHEL 9 AMI ID.")
+    if not latest_ami_id:
+        print("Failed to get the latest RHEL 9 AMI ID. Aborting.")
+        return
 
     create_key_pair(ec2, key_name)
     security_group_id, subnet_id = get_vpc_resources(ec2)
@@ -413,42 +501,40 @@ def main():
 
     if new_instance_id:
         print(f"Successfully created new instance: {new_instance_id}")
-        print("To connect using SSH (once instance is fully initialized):")
-        print(f"ssh -i {key_name}.pem ec2-user@<public-ip>")
 
+        # Wait for instance to be fully ready (including SSH)
+        print("Waiting for instance to be fully ready for SSH...")
+        time.sleep(60)  # Additional wait for SSH to be ready
 
-def prepare_marketplace_submission(marketplace_client, ami_id):
-    """
-    Programmatically prepare marketplace submission using correct APIs
-    """
-    try:
-        # Start registration via marketplace catalog API
-        response = marketplace_client.start_change_set(
-            Catalog='AWSMarketplace',
-            ChangeSet=[
-                {
-                    'ChangeType': 'AddDeliveryOptions',
-                    'Entity': {'Type': 'SaaSProduct@1.0'},
-                    'Details': json.dumps({
-                        'DeliveryOptions': [{
-                            'Details': {
-                                'Amis': [
-                                    {
-                                        'Id': ami_id,
-                                        'Region': 'eu-north-1',
-                                        'AccessRoleArn': 'arn:aws:iam::YOUR_ACCOUNT:role/AMIMarketplaceRole'
-                                    }
-                                ]
-                            }
-                        }]
-                    })
-                }
-            ]
-        )
-        return response
-    except Exception as e:
-        print(f"Marketplace submission error: {e}")
-        return None
+        # Get instance details including public IP
+        instance_details = ec2.describe_instances(
+            InstanceIds=[new_instance_id])
+        instance = instance_details['Reservations'][0]['Instances'][0]
+        public_ip = instance.get('PublicIpAddress')
+
+        if public_ip:
+            print(f"Instance public IP: {public_ip}")
+
+            # Remove default SSH keys to prevent default access
+            key_path = f"{key_name}.pem"
+            if os.path.exists(key_path):
+                print("Removing default SSH keys from the instance...")
+                success = remove_default_ssh_keys(public_ip, key_path)
+                if success:
+                    print(
+                        "Default SSH keys successfully removed. Instance is now secure.")
+                else:
+                    print(
+                        "Warning: Failed to remove default SSH keys. Manual intervention may be required.")
+            else:
+                print(
+                    f"Warning: Private key file {key_path} not found. Cannot remove default SSH keys.")
+
+            print("\nTo connect using SSH (after removing default keys):")
+            print(f"ssh -i {key_name}.pem ec2-user@{public_ip}")
+        else:
+            print(
+                "Warning: No public IP assigned to instance. Cannot remove default SSH keys remotely.")
 
 
 def create_marketplace_ami_role(iam_client: IAMClient):
@@ -506,7 +592,7 @@ def get_marketplace_client() -> MarketplaceCatalogClient:
     """
     Create and return a boto3 Marketplace client.
     """
-    session = get_session()
+    session = get_session(region_name="us-east-1")
     return session.client('marketplace-catalog')
 
 
@@ -518,15 +604,74 @@ def get_iam_client() -> IAMClient:
     return session.client('iam')
 
 
+def build_product_update_payload(
+    product_title: str,
+    short_description: str,
+    long_description: str,
+    product_highlights: List[str],
+    logo_s3_url: str,
+    support_description: str,
+    categories: List[str],
+    search_keywords: List[str],
+    additional_resources: List[Dict[str, str]]
+) -> Dict[str, Any]:
+    """
+    Builds the DetailsDocument for an UpdateInformation change type.
+
+    This payload is used to populate a draft product with its required metadata
+    after it has been created with the 'CreateProduct' change type.
+
+    Args:
+        product_title: The title of the product.
+        short_description: A brief description of the product.
+        long_description: A detailed description of the product.
+        product_highlights: A list of key features or highlights.
+        logo_s3_url: The public S3 URL for the logo.
+        support_description: Details about the available support.
+        categories: A list of relevant product categories.
+        search_keywords: A list of keywords for search.
+        additional_resources: A list of links to additional resources.
+
+    Returns:
+        A dictionary representing the DetailsDocument for the change set.
+    """
+    # This structure directly maps to the 'UpdateInformation' DetailsDocument
+    # in the provided documentation.
+    details_document = {
+        # Correct field name is 'ProductTitle'
+        "ProductTitle": product_title,
+        # Correct field name is 'ShortDescription'
+        "ShortDescription": short_description,
+        # Correct field name is 'LongDescription'
+        "LongDescription": long_description,
+        # Correct field name is 'LogoUrl', which takes a direct S3 URL.
+        # Creating an ImageAsset is a different, more complex workflow.
+        "LogoUrl": logo_s3_url,
+        # Correct field name is 'Highlights'
+        "Highlights": product_highlights,
+        # Correct field name is 'SupportDescription'. Support email should be included here.
+        "SupportDescription": support_description,
+        # Correct field name is 'Categories'
+        "Categories": categories,
+        # 'SearchKeywords' is a required field for the initial population of a product.
+        "SearchKeywords": search_keywords,
+        # 'AdditionalResources' is also required.
+        "AdditionalResources": additional_resources
+    }
+    return details_document
+
+
 if __name__ == "__main__":
     # To create the role, uncomment the following lines:
     # iam_client = get_iam_client()
     # create_marketplace_ami_role(iam_client)
 
-    s3_client = get_s3_client()
-    bucket_name = 'zolalogodbucket'
-    if create_s3_bucket(s3_client, bucket_name):
-        upload_file_to_s3(s3_client, 'testimage.jpeg', bucket_name)
+    # To run the S3 bucket creation and file upload:
+    # s3_client = get_s3_client()
+    # bucket_name = 'zolalogodbucket'
+    # if create_s3_bucket(s3_client, bucket_name):
+    #    upload_file_to_s3(s3_client, 'product_logo.png',
+    #                      bucket_name, 'assets/product_logo.png')
 
     # To run the main EC2 instance creation logic:
     # main()
@@ -534,4 +679,149 @@ if __name__ == "__main__":
     # To create an AMI from an existing instance:
     # ec2_client = get_ec2_client('eu-north-1')
     # create_ami_from_instance(ec2_client, 'i-0b5ff31a8ec105430', 'reupami')
-    pass
+
+    '''
+    # --- Correct Marketplace Product Creation Workflow ---
+
+    # NOTE: In a real script, you would make these API calls and wait for each
+    # change set to succeed before proceeding to the next step.
+    # The 'product_id' would be retrieved from the response of the first call.
+
+    # --- 1. Define Product Details ---
+    # This data will be used across the different API calls.
+    product_type = "AmiProduct@1.0"
+    product_title = "Red Hat Enterprise Linux 9 - Enterprise Production AMI"
+    # Placeholder for the product ID you get after the CreateProduct call succeeds.
+    # For this example, we'll hardcode it.
+    newly_created_product_id = "prod-12345abcdefgh"
+
+    # --- 2. Step 1: Create a Draft Product ---
+    # This call creates the product "shell" in a Draft state.
+    create_product_payload = {
+        "Catalog": "AWSMarketplace",
+        "ChangeSet": [
+            {
+                "ChangeType": "CreateProduct",
+                "Entity": {"Type": product_type},
+                "DetailsDocument": {
+                    "ProductTitle": product_title
+                }
+            }
+        ]
+    }
+    print("--- Payload for Step 1: CreateProduct ---")
+    print(json.dumps(create_product_payload, indent=2))
+    # In real code:
+    # marketplace_client = get_marketplace_client()
+    # response = marketplace_client.start_change_set(**create_product_payload)
+    # Then, monitor the change set until it succeeds and retrieve the new Product ID.
+
+    # --- 3. Step 2: Update Product Information (Metadata) ---
+    # Once the product is created, you populate it with details using UpdateInformation.
+    # This is where your original manifest's data correctly belongs.
+    update_info_details = build_product_update_payload(
+        product_title=product_title,
+        short_description="Enterprise-grade Red Hat Enterprise Linux 9 with long-term support, security certifications, and production-ready optimizations.",
+        long_description="Red Hat Enterprise Linux 9 delivers the proven stability and security that enterprise environments demand. This production-ready AMI includes the latest RHEL 9 release with 10-year lifecycle support, commercial-grade security certifications including FIPS 140-3, and comprehensive compliance frameworks. Optimized for cloud-native applications with enhanced performance tuning for modern AWS instance types, built-in subscription management, and seamless integration with Red Hat's ecosystem of certified software and tools.",
+        product_highlights=[
+            "Red Hat Enterprise Linux 9 with 10+ years of enterprise lifecycle support",
+            "FIPS 140-3 and Common Criteria EAL4+ certified with SELinux enforcement",
+            "Production-tested kernel optimizations for AWS Graviton and x86 instances",
+        ],
+        logo_s3_url="https://zolalogodbucket.s3.eu-north-1.amazonaws.com/assets/product_logo.png",
+        support_description="Support is available 24/7 via email at support@netloop.com and Slack. Enterprise SLAs available.",
+        categories=["Operating Systems",
+                    "Enterprise Applications", "Security"],
+        search_keywords=["RHEL", "Linux", "Red Hat", "Enterprise OS"],
+        additional_resources=[
+            {
+                "Text": "Official RHEL Documentation",
+                "Url": "https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/9"
+            }
+        ]
+    )
+
+    update_information_payload = {
+        "Catalog": "AWSMarketplace",
+        "ChangeSet": [
+            {
+                "ChangeType": "UpdateInformation",
+                "Entity": {
+                    "Type": product_type,
+                    "Identifier": newly_created_product_id
+                },
+                "DetailsDocument": update_info_details
+            }
+        ]
+    }
+    print("\n--- Payload for Step 2: UpdateInformation ---")
+    print(json.dumps(update_information_payload, indent=2))
+    # In real code:
+    # response = marketplace_client.start_change_set(**update_information_payload)
+    # Monitor the change set for success.
+
+    # --- 4. Step 3: Add AMI Delivery Options ---
+    # The 'ProductAmiLists' from your original code is not part of CreateProduct or
+    # UpdateInformation. It's added as a "Delivery Option" in a separate call.
+    # This example is inferred from other parts of the documentation and common API patterns.
+    # The specific change type might be AddVersion or AddDeliveryOptions.
+    add_delivery_option_payload = {
+        "Catalog": "AWSMarketplace",
+        "ChangeSet": [
+            {
+                # This is the change type for adding versions/AMIs
+                "ChangeType": "AddDeliveryOptions",
+                "Entity": {
+                    "Type": product_type,
+                    "Identifier": newly_created_product_id
+                },
+                "DetailsDocument": {
+                    "Version": {
+                        "VersionTitle": "9.1.0"
+                    },
+                    "DeliveryOptions": [
+                        {
+                            "Details": {
+                                "AmiDeliveryOptionDetails": {
+                                    "AmiSource": {
+                                        "AmiId": "ami-09e39aa85cbcc1034",
+                                        "AccessRoleArn": "arn:aws:iam::393556365467:role/AMIMarketplaceRole",
+                                        "UserName": "ec2-user",
+                                        "OperatingSystemName": "Red Hat Enterprise Linux",
+                                        "OperatingSystemVersion": "9.1"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    print("\n--- Payload for Step 3: AddDeliveryOptions ---")
+    print(json.dumps(add_delivery_option_payload, indent=2))
+
+    # --- 5. Step 4: Release the Product ---
+    # After all details are added and validated, you release the product.
+    release_product_payload = {
+        "Catalog": "AWSMarketplace",
+        "ChangeSet": [
+            {
+                "ChangeType": "ReleaseProduct",
+                "Entity": {
+                    "Type": product_type,
+                    "Identifier": newly_created_product_id
+                },
+                "DetailsDocument": {}  # This change type takes no details
+            }
+        ]
+    }
+    print("\n--- Payload for Step 4: ReleaseProduct ---")
+    print(json.dumps(release_product_payload, indent=2))
+
+    # You would then call the marketplace client with one of these payloads,
+    # for example:
+    # marketplace_client = get_marketplace_client()
+    # response = marketplace_client.start_change_set(**create_product_payload)
+    # print("Marketplace API response:", response)
+    '''

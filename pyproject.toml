@@ -8,5 +8,6 @@ dependencies = [
     "boto3>=1.39.9",
     "fastapi>=0.116.1",
     "mypy>=1.17.0",
+    "paramiko>=4.0.0",
     "types-boto3[ec2,iam,marketplace-catalog,s3]>=1.39.12",
 ]
