@@ -9,3 +9,5 @@ wheels/
 # Virtual environments
 .venv
 local.py
+.env
+.env.example

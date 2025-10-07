@@ -496,7 +496,8 @@ def main():
         't3.micro',
         key_name,
         security_group_id,
-        subnet_id
+        subnet_id,
+        "snapflow_new",
     )
 
     if new_instance_id:
@@ -661,6 +662,98 @@ def build_product_update_payload(
     return details_document
 
 
+def _start_and_monitor_changeset(
+    marketplace_client: MarketplaceCatalogClient,
+    change_set_payload: Dict[str, Any],
+    change_name: str,
+    dry_run: bool = False
+) -> Optional[Dict[str, Any]]:
+    """
+    A helper function to start a change set, monitor its progress, and return the result.
+    In dry_run mode, it only prints the payload.
+    """
+    print(f"--- Preparing Change Set: {change_name} ---")
+    print(json.dumps(change_set_payload, indent=2))
+
+    if dry_run:
+        print(f"DRY RUN: Skipping actual API call for '{change_name}'.\n")
+        # For dry run, we need to return a mock response if the next step depends on it.
+        if change_name == "Create Draft Product":
+            return {"Entity": {"Identifier": "prod-DRYRUN12345"}}
+        return None
+
+    try:
+        response = marketplace_client.start_change_set(**change_set_payload)
+        change_set_id = response['ChangeSetId']
+        print(
+            f"Successfully started change set '{change_name}' with ID: {change_set_id}")
+
+        while True:
+            desc = marketplace_client.describe_change_set(
+                Catalog="AWSMarketplace", ChangeSetId=change_set_id
+            )
+            status = desc['Status']
+            print(f"  -> Current status: {status}...")
+
+            if status == 'SUCCEEDED':
+                print(f"Change set '{change_name}' completed successfully.\n")
+                return desc['ChangeSet'][0]
+            elif status == 'FAILED':
+                failure_desc = desc.get(
+                    'FailureDescription', 'No failure description provided.')
+                error_list = desc['ChangeSet'][0].get('ErrorDetailList', [])
+                raise Exception(
+                    f"Change set '{change_name}' failed. Reason: {failure_desc} | Errors: {error_list}")
+
+            time.sleep(10)  # Wait before polling again
+
+    except ClientError as e:
+        print(f"An API error occurred during '{change_name}': {e}")
+        raise
+
+
+def step_1_create_draft_product(
+    marketplace_client: MarketplaceCatalogClient, product_type: str, product_title: str, dry_run: bool = False
+) -> Optional[str]:
+    """
+    Creates a new product in a Draft state. This is the first step.
+    Returns the new product ID.
+    """
+    payload = {
+        "Catalog": "AWSMarketplace",
+        "ChangeSet": [
+            {
+                "ChangeType": "CreateProduct",
+                "Entity": {"Type": product_type},
+                "DetailsDocument": {"ProductTitle": product_title},
+            }
+        ],
+    }
+    result = _start_and_monitor_changeset(
+        marketplace_client, payload, "Create Draft Product", dry_run)
+    return result['Entity'].get('Identifier') if result else None
+
+
+def step_2_update_product_information(
+    marketplace_client: MarketplaceCatalogClient, product_id: str, product_type: str, details_doc: Dict[str, Any], dry_run: bool = False
+):
+    """
+    Populates the Draft product with its metadata (descriptions, logo, categories, etc.).
+    """
+    payload = {
+        "Catalog": "AWSMarketplace",
+        "ChangeSet": [
+            {
+                "ChangeType": "UpdateInformation",
+                "Entity": {"Type": product_type, "Identifier": product_id},
+                "DetailsDocument": details_doc,
+            }
+        ],
+    }
+    _start_and_monitor_changeset(
+        marketplace_client, payload, "Update Product Information", dry_run)
+
+
 if __name__ == "__main__":
     # To create the role, uncomment the following lines:
     # iam_client = get_iam_client()
@@ -678,9 +771,8 @@ if __name__ == "__main__":
 
     # To create an AMI from an existing instance:
     # ec2_client = get_ec2_client('eu-north-1')
-    # create_ami_from_instance(ec2_client, 'i-0b5ff31a8ec105430', 'reupami')
+    # create_ami_from_instance(ec2_client, 'i-0af36d1e0b409eacb', 'snapflowami')
 
-    '''
     # --- Correct Marketplace Product Creation Workflow ---
 
     # NOTE: In a real script, you would make these API calls and wait for each
@@ -695,22 +787,14 @@ if __name__ == "__main__":
     # For this example, we'll hardcode it.
     newly_created_product_id = "prod-12345abcdefgh"
 
-    # --- 2. Step 1: Create a Draft Product ---
-    # This call creates the product "shell" in a Draft state.
-    create_product_payload = {
-        "Catalog": "AWSMarketplace",
-        "ChangeSet": [
-            {
-                "ChangeType": "CreateProduct",
-                "Entity": {"Type": product_type},
-                "DetailsDocument": {
-                    "ProductTitle": product_title
-                }
-            }
-        ]
-    }
     print("--- Payload for Step 1: CreateProduct ---")
-    print(json.dumps(create_product_payload, indent=2))
+
+    marketplace_client = get_marketplace_client()
+    newly_created_product_id = step_1_create_draft_product(
+        marketplace_client, product_type, product_title)
+
+    print(f"Newly created product ID: {newly_created_product_id}")
+    '''
     # In real code:
     # marketplace_client = get_marketplace_client()
     # response = marketplace_client.start_change_set(**create_product_payload)
