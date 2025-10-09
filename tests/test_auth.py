@@ -16,21 +16,28 @@ class TestAuth:
     @pytest.mark.asyncio
     async def test_register_user(self, client: AsyncClient):
         """Test user registration."""
+        import uuid
+        unique_id = str(uuid.uuid4())[:8]
+        
         response = await client.post(
             "/api/v1/auth/register",
             json={
-                "email": "newuser@example.com",
-                "username": "newuser",
+                "email": f"newuser{unique_id}@example.com",
+                "username": f"newuser{unique_id}",
                 "password": "NewPassword123!",
                 "full_name": "New User"
             }
         )
         
+        if response.status_code != 201:
+            print(f"Response status: {response.status_code}")
+            print(f"Response content: {response.json()}")
+        
         assert response.status_code == 201
         data = response.json()
         user_data = data["user"]
-        assert user_data["email"] == "newuser@example.com"
-        assert user_data["username"] == "newuser"
+        assert user_data["email"] == f"newuser{unique_id}@example.com"
+        assert user_data["username"] == f"newuser{unique_id}"
         assert user_data["full_name"] == "New User"
         assert "id" in user_data
         assert "created_at" in user_data

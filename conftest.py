@@ -8,6 +8,7 @@ import asyncio
 from typing import AsyncGenerator
 from httpx import AsyncClient
 from fastapi.testclient import TestClient
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy import create_engine, text
@@ -15,6 +16,7 @@ import asyncio
 
 from app.main import app
 from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.models.base import Base
 from app.core.security import create_access_token, get_password_hash
 
@@ -99,7 +101,21 @@ async def client(test_engine):
             finally:
                 await session.close()
     
+    async def override_get_db_from_request(request: Request):
+        """Override get_db_from_request for testing."""
+        # For testing, we'll create a new session and store it in request.state
+        # to simulate what the transaction middleware does
+        async with async_session() as session:
+            request.state.db = session
+            try:
+                yield session
+                await session.commit()  # Commit the transaction
+            except Exception:
+                await session.rollback()  # Rollback on error
+                raise
+    
     app.dependency_overrides[get_async_db] = override_get_async_db
+    app.dependency_overrides[get_db_from_request] = override_get_db_from_request
     
     # Create an AsyncClient for FastAPI
     from httpx import ASGITransport

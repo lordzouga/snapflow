@@ -16,6 +16,7 @@ from app.database import init_db, close_db, check_database_health
 from app.core.logging import setup_logging
 from app.core.security import SecurityHeaders, rate_limiter
 from app.core.exceptions import SnapFlowException
+from app.middleware.transaction import TransactionMiddleware
 
 # Setup logging
 setup_logging()
@@ -72,6 +73,9 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+
+# Add transaction middleware first (should be early in the stack)
+app.add_middleware(TransactionMiddleware)
 
 # Add CORS middleware
 app.add_middleware(

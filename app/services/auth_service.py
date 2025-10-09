@@ -95,7 +95,7 @@ class AuthService:
             user.email_verification_expires = datetime.now(timezone.utc) + timedelta(days=7)
             
             self.db.add(user)
-            await self.db.commit()
+            await self.db.flush()
             await self.db.refresh(user)
             
             # Log successful registration
@@ -136,10 +136,8 @@ class AuthService:
             }
             
         except IntegrityError as e:
-            await self.db.rollback()
             raise ConflictError("User registration failed due to data conflict")
         except Exception as e:
-            await self.db.rollback()
             raise
     
     async def login_user(self, login_data: UserLogin, client_ip: str = None, user_agent: str = None) -> Dict[str, Any]:
@@ -194,7 +192,7 @@ class AuthService:
             
             # Update last login
             user.update_last_login()
-            await self.db.commit()
+            await self.db.flush()
             
             # Log successful login
             SecurityLogger.log_authentication_attempt(
@@ -300,7 +298,7 @@ class AuthService:
             session.refresh_token = tokens["refresh_token"]
             from datetime import timezone
             session.expires_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
-            await self.db.commit()
+            await self.db.flush()
             
             return {
                 "access_token": tokens["access_token"],
@@ -349,7 +347,7 @@ class AuthService:
             
             # Verify email
             user.clear_email_verification()
-            await self.db.commit()
+            await self.db.flush()
             
             AuditLogger.log_action(
                 user_id=str(user.id),
@@ -390,7 +388,7 @@ class AuthService:
             from datetime import timezone
             user.password_reset_expires = datetime.now(timezone.utc) + timedelta(hours=1)
             
-            await self.db.commit()
+            await self.db.flush()
             
             # Send reset email (if configured)
             from app.config import is_email_configured
@@ -448,7 +446,7 @@ class AuthService:
             # Invalidate all sessions for this user
             await self._invalidate_user_sessions(str(user.id))
             
-            await self.db.commit()
+            await self.db.flush()
             
             AuditLogger.log_action(
                 user_id=str(user.id),
@@ -481,7 +479,7 @@ class AuthService:
             session = await self._get_session_by_refresh_token(refresh_token)
             if session:
                 session.revoke()
-                await self.db.commit()
+                await self.db.flush()
                 
                 AuditLogger.log_action(
                     user_id=str(session.user_id),
@@ -563,7 +561,7 @@ class AuthService:
             user.password_hash = get_password_hash(new_password)
             
             # Invalidate all sessions for this user (except current)
-            await self.db.commit()
+            await self.db.flush()
             
             AuditLogger.log_action(
                 user_id=user_id,
@@ -614,8 +612,18 @@ class AuthService:
         import uuid
         
         from datetime import timezone
+        # Convert string user_id to UUID if needed
+        if isinstance(user_id, str):
+            try:
+                user_id_uuid = uuid.UUID(user_id)
+            except ValueError:
+                # If it's not a valid UUID string, use it as-is (for testing)
+                user_id_uuid = user_id
+        else:
+            user_id_uuid = user_id
+            
         session = UserSession(
-            user_id=user_id,
+            user_id=user_id_uuid,
             session_token=str(uuid.uuid4()),
             refresh_token=refresh_token,
             expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days),
@@ -624,7 +632,7 @@ class AuthService:
         )
         
         self.db.add(session)
-        await self.db.commit()
+        await self.db.flush()
         await self.db.refresh(session)
         
         return session
@@ -652,7 +660,7 @@ class AuthService:
         for session in sessions:
             session.revoke()
         
-        await self.db.commit()
+        await self.db.flush()
     
     def _user_to_dict(self, user: User) -> Dict[str, Any]:
         """Convert user to dictionary."""

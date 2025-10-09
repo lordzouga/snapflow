@@ -5,7 +5,7 @@ Authentication API endpoints.
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.services.auth_service import AuthService
 from app.schemas.auth import (
     UserRegister,
@@ -35,7 +35,7 @@ router = APIRouter()
 async def register(
     user_data: UserRegister,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     _: None = Depends(check_rate_limit("register", 5, 300))  # 5 registrations per 5 minutes
 ):
     """
@@ -97,7 +97,7 @@ async def register(
 async def login(
     login_data: UserLogin,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     _: None = Depends(check_rate_limit("login", 10, 60))  # 10 login attempts per minute
 ):
     """
@@ -153,7 +153,7 @@ async def login(
 async def refresh_token(
     token_data: RefreshTokenRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_db_from_request)
 ):
     """
     Refresh access token using refresh token.
@@ -195,7 +195,7 @@ async def refresh_token(
 async def verify_email(
     verification_data: EmailVerificationRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_db_from_request)
 ):
     """
     Verify user email address.
@@ -250,7 +250,7 @@ async def verify_email(
 async def request_password_reset(
     reset_data: PasswordResetRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     _: None = Depends(check_rate_limit("password_reset", 3, 300))  # 3 requests per 5 minutes
 ):
     """
@@ -296,7 +296,7 @@ async def request_password_reset(
 async def reset_password(
     reset_data: PasswordResetConfirm,
     request: Request,
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_db_from_request)
 ):
     """
     Reset user password.
@@ -352,7 +352,7 @@ async def reset_password(
 @router.post("/logout", response_model=dict)
 async def logout(
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_user)
 ):
     """
@@ -396,7 +396,7 @@ async def logout(
 async def logout_session(
     token_data: RefreshTokenRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_user)
 ):
     """
@@ -442,7 +442,7 @@ async def logout_session(
 async def change_password(
     password_data: ChangePasswordRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_user)  # This would be imported from auth
 ):
     """

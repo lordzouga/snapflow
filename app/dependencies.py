@@ -3,30 +3,34 @@ FastAPI dependencies for SnapFlow API service.
 """
 
 from typing import Optional, AsyncGenerator
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
 from app.core.auth import get_current_user, get_current_verified_user
 from app.core.security import verify_token
 from app.config import settings
 
 
-async def get_database_session() -> AsyncGenerator[AsyncSession, None]:
+async def get_db_from_request(request: Request) -> AsyncSession:
     """
-    Dependency to get database session.
+    Get the database session from the request state.
+    This relies on TransactionMiddleware to have created the session.
     
-    Yields:
-        Database session
+    Args:
+        request: The FastAPI request object
+        
+    Returns:
+        The database session from the request state
+        
+    Raises:
+        RuntimeError: If the database session is not found in request state
     """
-    async with get_async_db() as session:
-        try:
-            yield session
-        except Exception as e:
-            await session.rollback()
-            raise
-        finally:
-            await session.close()
+    if not hasattr(request.state, 'db'):
+        raise RuntimeError(
+            "Database session not found in request state. "
+            "Ensure TransactionMiddleware is properly configured."
+        )
+    return request.state.db
 
 
 async def get_current_active_user(
