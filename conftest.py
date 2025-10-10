@@ -225,6 +225,10 @@ async def test_docker_image(test_engine, test_user):
         
         # Store the image for cleanup
         yield docker_image
+        
+        # Clean up after test
+        await session.delete(docker_image)
+        await session.commit()
 
 
 @pytest_asyncio.fixture
@@ -335,14 +339,15 @@ async def test_background_job(test_engine, test_user, test_docker_image):
 @pytest_asyncio.fixture
 async def mock_llm_service():
     """Mock LLM service."""
-    from unittest.mock import MagicMock
+    from unittest.mock import MagicMock, AsyncMock
     
     mock = MagicMock()
-    mock.parse_docker_registry_page.return_value = {
+    # Make parse_docker_registry_page an async mock
+    mock.parse_docker_registry_page = AsyncMock(return_value={
         "os": "linux",
         "architecture": "x86_64",
         "description": "Test description"
-    }
+    })
     
     return mock
 

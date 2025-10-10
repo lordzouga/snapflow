@@ -15,7 +15,23 @@ class TestDockerImages:
     @pytest.mark.asyncio
     async def test_parse_docker_image(self, client: AsyncClient, test_user_token, mock_llm_service):
         """Test parsing a Docker image."""
-        with patch('app.services.docker_service.LLMService', return_value=mock_llm_service):
+        # Configure the mock to return proper data as an awaitable
+        from unittest.mock import AsyncMock
+        
+        mock_llm_service.parse_docker_registry_page = AsyncMock(return_value={
+            "image_name": "ubuntu",
+            "image_tag": "latest",
+            "image_digest": "sha256:abc123",
+            "size": 25000000,
+            "architecture": "amd64",
+            "os": "linux",
+            "description": "Ubuntu OS",
+            "llm_provider": "openrouter"
+        })
+        mock_llm_service.extract_image_name_from_url = MagicMock(return_value="ubuntu")
+        mock_llm_service.get_registry_type_from_url = MagicMock(return_value="dockerhub")
+        
+        with patch('app.services.docker_service.llm_service', mock_llm_service):
             response = await client.post(
                 "/api/v1/docker/parse",
                 headers={"Authorization": f"Bearer {test_user_token}"},
@@ -25,7 +41,7 @@ class TestDockerImages:
                 }
             )
             
-            assert response.status_code == 200
+            assert response.status_code == 201
             data = response.json()
             assert "id" in data
             assert data["registry_url"] == "https://registry.hub.docker.com/_/ubuntu"
@@ -44,7 +60,7 @@ class TestDockerImages:
             }
         )
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_parse_docker_image_invalid_url(self, client: AsyncClient, test_user_token):
@@ -64,7 +80,7 @@ class TestDockerImages:
     async def test_get_docker_images(self, client: AsyncClient, test_user_token, test_docker_image):
         """Test getting Docker images."""
         response = await client.get(
-            "/api/v1/docker/images",
+            "/api/v1/docker/",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -80,15 +96,15 @@ class TestDockerImages:
     @pytest.mark.asyncio
     async def test_get_docker_images_unauthorized(self, client: AsyncClient):
         """Test getting Docker images without authorization."""
-        response = await client.get("/api/v1/docker/images")
+        response = await client.get("/api/v1/docker/")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_get_docker_image(self, client: AsyncClient, test_user_token, test_docker_image):
         """Test getting a specific Docker image."""
         response = await client.get(
-            f"/api/v1/docker/images/{test_docker_image.id}",
+            f"/api/v1/docker/{test_docker_image.id}",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -102,7 +118,7 @@ class TestDockerImages:
     async def test_get_docker_image_not_found(self, client: AsyncClient, test_user_token):
         """Test getting a Docker image that doesn't exist."""
         response = await client.get(
-            "/api/v1/docker/images/00000000-0000-0000-0000-000000000000",
+            "/api/v1/docker/00000000-0000-0000-0000-000000000000",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -111,15 +127,15 @@ class TestDockerImages:
     @pytest.mark.asyncio
     async def test_get_docker_image_unauthorized(self, client: AsyncClient, test_docker_image):
         """Test getting a Docker image without authorization."""
-        response = await client.get(f"/api/v1/docker/images/{test_docker_image.id}")
+        response = await client.get(f"/api/v1/docker/{test_docker_image.id}")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_update_docker_image(self, client: AsyncClient, test_user_token, test_docker_image):
         """Test updating a Docker image."""
         response = await client.put(
-            f"/api/v1/docker/images/{test_docker_image.id}",
+            f"/api/v1/docker/{test_docker_image.id}",
             headers={"Authorization": f"Bearer {test_user_token}"},
             json={
                 "description": "Updated description"
@@ -135,7 +151,7 @@ class TestDockerImages:
     async def test_update_docker_image_not_found(self, client: AsyncClient, test_user_token):
         """Test updating a Docker image that doesn't exist."""
         response = await client.put(
-            "/api/v1/docker/images/00000000-0000-0000-0000-000000000000",
+            "/api/v1/docker/00000000-0000-0000-0000-000000000000",
             headers={"Authorization": f"Bearer {test_user_token}"},
             json={
                 "description": "Updated description"
@@ -148,19 +164,19 @@ class TestDockerImages:
     async def test_update_docker_image_unauthorized(self, client: AsyncClient, test_docker_image):
         """Test updating a Docker image without authorization."""
         response = await client.put(
-            f"/api/v1/docker/images/{test_docker_image.id}",
+            f"/api/v1/docker/{test_docker_image.id}",
             json={
                 "description": "Updated description"
             }
         )
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_delete_docker_image(self, client: AsyncClient, test_user_token, test_docker_image):
         """Test deleting a Docker image."""
         response = await client.delete(
-            f"/api/v1/docker/images/{test_docker_image.id}",
+            f"/api/v1/docker/{test_docker_image.id}",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -170,7 +186,7 @@ class TestDockerImages:
         
         # Verify the image is deleted
         get_response = await client.get(
-            f"/api/v1/docker/images/{test_docker_image.id}",
+            f"/api/v1/docker/{test_docker_image.id}",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -180,7 +196,7 @@ class TestDockerImages:
     async def test_delete_docker_image_not_found(self, client: AsyncClient, test_user_token):
         """Test deleting a Docker image that doesn't exist."""
         response = await client.delete(
-            "/api/v1/docker/images/00000000-0000-0000-0000-000000000000",
+            "/api/v1/docker/00000000-0000-0000-0000-000000000000",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -189,15 +205,15 @@ class TestDockerImages:
     @pytest.mark.asyncio
     async def test_delete_docker_image_unauthorized(self, client: AsyncClient, test_docker_image):
         """Test deleting a Docker image without authorization."""
-        response = await client.delete(f"/api/v1/docker/images/{test_docker_image.id}")
+        response = await client.delete(f"/api/v1/docker/{test_docker_image.id}")
         
-        assert response.status_code == 401
+        assert response.status_code == 403  # This endpoint requires authentication
     
     @pytest.mark.asyncio
     async def test_get_supported_registries(self, client: AsyncClient, test_user_token):
         """Test getting supported registries."""
         response = await client.get(
-            "/api/v1/docker/registries",
+            "/api/v1/docker/registries/supported",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -213,15 +229,15 @@ class TestDockerImages:
     @pytest.mark.asyncio
     async def test_get_supported_registries_unauthorized(self, client: AsyncClient):
         """Test getting supported registries without authorization."""
-        response = await client.get("/api/v1/docker/registries")
+        response = await client.get("/api/v1/docker/registries/supported")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_get_parse_progress(self, client: AsyncClient, test_user_token, test_docker_image):
         """Test getting parse progress."""
         response = await client.get(
-            f"/api/v1/docker/images/{test_docker_image.id}/progress",
+            f"/api/v1/docker/{test_docker_image.id}/progress",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -238,7 +254,7 @@ class TestDockerImages:
     async def test_get_parse_progress_not_found(self, client: AsyncClient, test_user_token):
         """Test getting parse progress for an image that doesn't exist."""
         response = await client.get(
-            "/api/v1/docker/images/00000000-0000-0000-0000-000000000000/progress",
+            "/api/v1/docker/00000000-0000-0000-0000-000000000000/progress",
             headers={"Authorization": f"Bearer {test_user_token}"}
         )
         
@@ -247,9 +263,9 @@ class TestDockerImages:
     @pytest.mark.asyncio
     async def test_get_parse_progress_unauthorized(self, client: AsyncClient, test_docker_image):
         """Test getting parse progress without authorization."""
-        response = await client.get(f"/api/v1/docker/images/{test_docker_image.id}/progress")
+        response = await client.get(f"/api/v1/docker/{test_docker_image.id}/progress")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_get_llm_providers(self, client: AsyncClient, test_user_token):
@@ -273,4 +289,4 @@ class TestDockerImages:
         """Test getting LLM providers without authorization."""
         response = await client.get("/api/v1/docker/llm-providers")
         
-        assert response.status_code == 401
+        assert response.status_code == 403

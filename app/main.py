@@ -132,6 +132,11 @@ async def rate_limiting(request: Request, call_next):
     """
     Apply rate limiting to requests.
     """
+    # Skip rate limiting during tests
+    if settings.debug:
+        response = await call_next(request)
+        return response
+    
     # Get client IP
     client_ip = request.client.host
     

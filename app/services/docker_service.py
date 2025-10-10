@@ -52,6 +52,13 @@ class DockerService:
             LLMError: If parsing fails
         """
         try:
+            # Convert user_id to UUID for proper comparison
+            import uuid
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                raise ValidationError("Invalid user ID format")
+            
             # Parse the registry page
             parsed_data = await llm_service.parse_docker_registry_page(
                 url=registry_url,
@@ -80,14 +87,12 @@ class DockerService:
                 # Update existing image with new parsed data
                 existing.parsed_data = parsed_data
                 existing.llm_provider = parsed_data.get("llm_provider", llm_provider)
-                await self.db.commit()
-                await self.db.refresh(existing)
                 
                 docker_image = existing
             else:
                 # Create new image record
                 docker_image = DockerImage(
-                    user_id=user_id,
+                    user_id=user_uuid,
                     registry_url=registry_url,
                     image_name=image_name,
                     image_tag=image_tag,
@@ -95,15 +100,14 @@ class DockerService:
                     llm_provider=parsed_data.get("llm_provider", llm_provider),
                     registry_type=llm_service.get_registry_type_from_url(registry_url),
                     image_digest=parsed_data.get("image_digest"),
-                    image_size=parsed_data.get("size"),
+                    image_size=str(parsed_data.get("size", "")),
                     architecture=parsed_data.get("architecture"),
                     os_type=parsed_data.get("os"),
                     description=parsed_data.get("description")
                 )
                 
                 self.db.add(docker_image)
-                await self.db.commit()
-                await self.db.refresh(docker_image)
+                await self.db.flush()  # Flush to get the ID and set datetime fields
             
             # Log the parsing
             AuditLogger.log_action(
@@ -125,7 +129,6 @@ class DockerService:
         except (ValidationError, LLMError):
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to parse Docker registry page: {str(e)}")
             raise LLMError(f"Failed to parse Docker registry page: {str(e)}")
     
@@ -152,8 +155,15 @@ class DockerService:
             # Calculate offset
             offset = (page - 1) * size
             
+            # Convert user_id to UUID for proper comparison
+            import uuid
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                raise ValidationError("Invalid user ID format")
+            
             # Build query
-            query = select(DockerImage).where(DockerImage.user_id == user_id)
+            query = select(DockerImage).where(DockerImage.user_id == user_uuid)
             
             if search:
                 query = query.where(
@@ -162,7 +172,7 @@ class DockerService:
                 )
             
             # Get total count
-            count_query = select(DockerImage).where(DockerImage.user_id == user_id)
+            count_query = select(DockerImage).where(DockerImage.user_id == user_uuid)
             if search:
                 count_query = count_query.where(
                     DockerImage.image_name.ilike(f"%{search}%") |
@@ -207,8 +217,14 @@ class DockerService:
             NotFoundError: If image not found
         """
         try:
+            import uuid
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                raise ValidationError("Invalid user ID format")
+            
             image = await self._get_image_by_id(image_id)
-            if not image or image.user_id != user_id:
+            if not image or image.user_id != user_uuid:
                 raise NotFoundError("Docker image not found")
             
             return self._image_to_dict(image)
@@ -242,17 +258,20 @@ class DockerService:
             NotFoundError: If image not found
         """
         try:
+            import uuid
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                raise ValidationError("Invalid user ID format")
+            
             image = await self._get_image_by_id(image_id)
-            if not image or image.user_id != user_id:
+            if not image or image.user_id != user_uuid:
                 raise NotFoundError("Docker image not found")
             
             # Update fields
-            update_dict = update_data.dict(exclude_unset=True)
+            update_dict = update_data.model_dump(exclude_unset=True)
             for field, value in update_dict.items():
                 setattr(image, field, value)
-            
-            await self.db.commit()
-            await self.db.refresh(image)
             
             # Log the update
             AuditLogger.log_action(
@@ -269,7 +288,6 @@ class DockerService:
         except NotFoundError:
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to update Docker image: {str(e)}")
             raise ValidationError("Failed to update Docker image")
     
@@ -294,8 +312,14 @@ class DockerService:
             NotFoundError: If image not found
         """
         try:
+            import uuid
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                raise ValidationError("Invalid user ID format")
+            
             image = await self._get_image_by_id(image_id)
-            if not image or image.user_id != user_id:
+            if not image or image.user_id != user_uuid:
                 raise NotFoundError("Docker image not found")
             
             # Check if image is used in any conversions
@@ -314,7 +338,6 @@ class DockerService:
             
             # Soft delete
             image.is_active = False
-            await self.db.commit()
             
             # Log the deletion
             AuditLogger.log_action(
@@ -331,7 +354,6 @@ class DockerService:
         except (NotFoundError, ValidationError):
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to delete Docker image: {str(e)}")
             raise ValidationError("Failed to delete Docker image")
     
@@ -358,8 +380,14 @@ class DockerService:
             NotFoundError: If image not found
         """
         try:
+            import uuid
+            try:
+                user_uuid = uuid.UUID(user_id)
+            except ValueError:
+                raise ValidationError("Invalid user ID format")
+            
             image = await self._get_image_by_id(image_id)
-            if not image or image.user_id != user_id:
+            if not image or image.user_id != user_uuid:
                 raise NotFoundError("Docker image not found")
             
             # Re-parse the registry page
@@ -376,16 +404,13 @@ class DockerService:
             if parsed_data.get("image_digest"):
                 image.image_digest = parsed_data.get("image_digest")
             if parsed_data.get("size"):
-                image.image_size = parsed_data.get("size")
+                image.image_size = str(parsed_data.get("size"))
             if parsed_data.get("architecture"):
                 image.architecture = parsed_data.get("architecture")
             if parsed_data.get("os"):
                 image.os_type = parsed_data.get("os")
             if parsed_data.get("description"):
                 image.description = parsed_data.get("description")
-            
-            await self.db.commit()
-            await self.db.refresh(image)
             
             # Log the re-parsing
             AuditLogger.log_action(
@@ -406,7 +431,6 @@ class DockerService:
         except NotFoundError:
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to re-parse Docker image: {str(e)}")
             raise LLMError(f"Failed to re-parse Docker image: {str(e)}")
     
@@ -461,10 +485,17 @@ class DockerService:
     
     async def _get_image_by_id(self, image_id: str) -> Optional[DockerImage]:
         """Get image by ID."""
-        result = await self.db.execute(
-            select(DockerImage).where(DockerImage.id == image_id)
-        )
-        return result.scalar_one_or_none()
+        import uuid
+        try:
+            # Convert string to UUID for proper comparison
+            uuid_obj = uuid.UUID(image_id)
+            result = await self.db.execute(
+                select(DockerImage).where(DockerImage.id == uuid_obj).where(DockerImage.is_active == True)
+            )
+            return result.scalar_one_or_none()
+        except ValueError:
+            # Invalid UUID format
+            return None
     
     async def _get_image_by_name_tag(
         self,
@@ -474,9 +505,15 @@ class DockerService:
         registry_url: str
     ) -> Optional[DockerImage]:
         """Get image by user ID, name, tag, and registry URL."""
+        import uuid
+        try:
+            user_uuid = uuid.UUID(user_id)
+        except ValueError:
+            return None
+        
         result = await self.db.execute(
             select(DockerImage)
-            .where(DockerImage.user_id == user_id)
+            .where(DockerImage.user_id == user_uuid)
             .where(DockerImage.image_name == image_name)
             .where(DockerImage.image_tag == image_tag)
             .where(DockerImage.registry_url == registry_url)

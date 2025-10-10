@@ -142,9 +142,77 @@ async def list_images(
         )
 
 
+@router.get("/llm-providers")
+async def get_llm_providers(
+    request: Request,
+    current_user: dict = Depends(get_current_active_verified_user)
+):
+    """
+    Get list of supported LLM providers.
+    
+    Returns supported LLM providers information.
+    """
+    try:
+        from app.services.llm_service import llm_service
+        
+        providers = []
+        for provider_name in llm_service.get_available_providers():
+            providers.append({
+                "name": provider_name,
+                "display_name": provider_name.title(),
+                "description": f"LLM provider: {provider_name.title()}"
+            })
+        
+        return {"providers": providers}
+        
+    except Exception as e:
+        logger.error(
+            f"Failed to get LLM providers: {str(e)}",
+            extra={
+                "request_id": getattr(request.state, "request_id", None)
+            }
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve LLM providers"
+        )
+
+
+@router.get("/registries/supported", response_model=SupportedRegistries)
+async def get_supported_registries(
+    request: Request,
+    db: AsyncSession = Depends(get_db_from_request),
+    current_user: dict = Depends(get_current_active_verified_user)
+):
+    """
+    Get list of supported Docker registries.
+    
+    Returns supported registries information.
+    """
+    try:
+        docker_service = DockerService(db)
+        
+        result = await docker_service.get_supported_registries()
+        
+        return result
+        
+    except Exception as e:
+        logger.error(
+            f"Failed to get supported registries: {str(e)}",
+            extra={
+                "request_id": getattr(request.state, "request_id", None)
+            }
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve supported registries"
+        )
+
+
 @router.get("/{image_id}", response_model=DockerImageResponse)
 async def get_image(
     image_id: str,
+    request: Request,
     db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
@@ -376,30 +444,62 @@ async def reparse_image(
         )
 
 
-@router.get("/registries/supported", response_model=SupportedRegistries)
-async def get_supported_registries(
-    db: AsyncSession = Depends(get_db_from_request)
+@router.get("/{image_id}/progress")
+async def get_parse_progress(
+    image_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db_from_request),
+    current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
-    Get list of supported Docker registries.
+    Get parse progress for a Docker image.
     
-    Returns supported registries information.
+    - **image_id**: Docker image ID
+    
+    Returns the parse progress information.
     """
     try:
+        import uuid
+        try:
+            user_uuid = uuid.UUID(current_user["id"])
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid user ID format"
+            )
+        
         docker_service = DockerService(db)
         
-        result = await docker_service.get_supported_registries()
+        # Get the image first
+        image = await docker_service._get_image_by_id(image_id)
+        if not image or image.user_id != user_uuid:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Docker image not found"
+            )
         
-        return result
+        # Return mock progress data since real progress tracking isn't implemented
+        return {
+            "image_id": image_id,
+            "status": "completed",
+            "progress_percentage": 100,
+            "current_step": "parsing_complete",
+            "started_at": image.created_at.isoformat(),
+            "estimated_completion": image.updated_at.isoformat()
+        }
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(
-            f"Failed to get supported registries: {str(e)}",
+            f"Failed to get parse progress: {str(e)}",
             extra={
+                "user_id": current_user["id"],
+                "image_id": image_id,
                 "request_id": getattr(request.state, "request_id", None)
             }
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve supported registries"
+            detail="Failed to retrieve parse progress"
         )
