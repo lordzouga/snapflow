@@ -105,7 +105,7 @@ class ConversionService:
             )
             
             self.db.add(conversion)
-            await self.db.commit()
+            await self.db.flush()
             await self.db.refresh(conversion)
             
             # Log the creation
@@ -132,7 +132,6 @@ class ConversionService:
         except (ValidationError, NotFoundError):
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to create AMI conversion: {str(e)}")
             raise ValidationError("Failed to create AMI conversion")
     
@@ -204,7 +203,11 @@ class ConversionService:
         """
         try:
             conversion = await self._get_conversion_by_id(conversion_id)
-            if not conversion or conversion.user_id != user_id:
+            if not conversion:
+                raise NotFoundError("AMI conversion not found")
+            
+            # Convert both to string for comparison
+            if str(conversion.user_id) != str(user_id):
                 raise NotFoundError("AMI conversion not found")
             
             return self._conversion_to_dict(conversion)
@@ -240,7 +243,7 @@ class ConversionService:
         """
         try:
             conversion = await self._get_conversion_by_id(conversion_id)
-            if not conversion or conversion.user_id != user_id:
+            if not conversion or str(conversion.user_id) != str(user_id):
                 raise NotFoundError("AMI conversion not found")
             
             # Cannot update running conversions
@@ -252,7 +255,7 @@ class ConversionService:
             for field, value in update_dict.items():
                 setattr(conversion, field, value)
             
-            await self.db.commit()
+            await self.db.flush()
             await self.db.refresh(conversion)
             
             # Log the update
@@ -270,7 +273,6 @@ class ConversionService:
         except (NotFoundError, ValidationError):
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to update AMI conversion: {str(e)}")
             raise ValidationError("Failed to update AMI conversion")
     
@@ -297,7 +299,7 @@ class ConversionService:
         """
         try:
             conversion = await self._get_conversion_by_id(conversion_id)
-            if not conversion or conversion.user_id != user_id:
+            if not conversion or str(conversion.user_id) != str(user_id):
                 raise NotFoundError("AMI conversion not found")
             
             # Check if conversion can be cancelled
@@ -306,7 +308,7 @@ class ConversionService:
             
             # Cancel the conversion
             conversion.cancel_conversion()
-            await self.db.commit()
+            await self.db.flush()
             
             # Log the cancellation
             AuditLogger.log_action(
@@ -323,7 +325,6 @@ class ConversionService:
         except (NotFoundError, ValidationError):
             raise
         except Exception as e:
-            await self.db.rollback()
             logger.error(f"Failed to cancel AMI conversion: {str(e)}")
             raise ValidationError("Failed to cancel AMI conversion")
     
@@ -459,7 +460,7 @@ class ConversionService:
             
             # Start the conversion
             conversion.start_conversion()
-            await self.db.commit()
+            await self.db.flush()
             
             # Get Docker image and AWS credential
             docker_image = await self._get_docker_image_by_id(
@@ -478,7 +479,7 @@ class ConversionService:
             # Mark as failed
             try:
                 conversion.fail_conversion(str(e))
-                await self.db.commit()
+                await self.db.flush()
             except Exception as db_error:
                 logger.error(f"Failed to update conversion status: {str(db_error)}")
         finally:
@@ -503,73 +504,73 @@ class ConversionService:
         try:
             # Step 1: Create key pair
             conversion.update_progress(10, "Creating EC2 key pair")
-            await self.db.commit()
+            await self.db.flush()
             
             key_name = f"snapflow-key-{conversion.id[:8]}"
             key_path = await self._create_key_pair(conversion, aws_credential, key_name)
             
             # Step 2: Get VPC resources
             conversion.update_progress(20, "Getting VPC resources")
-            await self.db.commit()
+            await self.db.flush()
             
             security_group_id, subnet_id = await self._get_vpc_resources(conversion, aws_credential)
             
             # Step 3: Launch EC2 instance
             conversion.update_progress(30, "Launching EC2 instance")
-            await self.db.commit()
+            await self.db.flush()
             
             instance_id = await self._launch_ec2_instance(
                 conversion, docker_image, aws_credential, key_name, security_group_id, subnet_id
             )
             conversion.instance_id = instance_id
-            await self.db.commit()
+            await self.db.flush()
             
             # Step 4: Wait for instance to be ready
             conversion.update_progress(40, "Waiting for instance to be ready")
-            await self.db.commit()
+            await self.db.flush()
             
             await self._wait_for_instance_ready(conversion, aws_credential)
             
             # Step 5: Remove default SSH keys
             conversion.update_progress(50, "Removing default SSH keys")
-            await self.db.commit()
+            await self.db.flush()
             
             await self._remove_default_ssh_keys(conversion, aws_credential, key_path)
             
             # Step 6: Configure instance for Docker
             conversion.update_progress(60, "Configuring instance for Docker")
-            await self.db.commit()
+            await self.db.flush()
             
             await self._configure_ec2_instance(conversion, aws_credential)
             
             # Step 7: Pull and run Docker image
             conversion.update_progress(70, "Pulling and running Docker image")
-            await self.db.commit()
+            await self.db.flush()
             
             await self._pull_and_run_docker_image(conversion, aws_credential, docker_image)
             
             # Step 8: Create AMI
             conversion.update_progress(80, "Creating AMI from instance")
-            await self.db.commit()
+            await self.db.flush()
             
             ami_id = await self._create_ami_from_instance(conversion, aws_credential)
             conversion.ami_id = ami_id
-            await self.db.commit()
+            await self.db.flush()
             
             # Step 9: Clean up
             conversion.update_progress(95, "Cleaning up resources")
-            await self.db.commit()
+            await self.db.flush()
             
             await self._cleanup_conversion_resources(conversion, aws_credential, key_path)
             
             # Complete conversion
             conversion.complete_conversion(ami_id)
-            await self.db.commit()
+            await self.db.flush()
             
         except Exception as e:
             logger.error(f"Conversion step failed: {str(e)}")
             conversion.fail_conversion(str(e))
-            await self.db.commit()
+            await self.db.flush()
     
     async def _create_key_pair(
         self,
@@ -1202,7 +1203,7 @@ usermod -a -G docker ec2-user
             "security_group_id": conversion.security_group_id,
             "key_pair_name": conversion.key_pair_name,
             "tags": conversion.get_tags_dict(),
-            "user_data": conversion.get_user_data_dict(),
+            "user_data": conversion.user_data,
             "started_at": conversion.started_at.isoformat() if conversion.started_at else None,
             "completed_at": conversion.completed_at.isoformat() if conversion.completed_at else None,
             "created_at": conversion.created_at.isoformat(),

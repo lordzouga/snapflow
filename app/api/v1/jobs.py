@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.services.job_service import JobService
 from app.schemas.job import (
     BackgroundJobCreate,
@@ -40,7 +40,7 @@ router = APIRouter()
 async def create_job(
     job_data: BackgroundJobCreate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -103,7 +103,7 @@ async def list_jobs(
     status: Optional[JobStatus] = Query(None, description="Filter by status"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -146,7 +146,7 @@ async def list_jobs(
 @router.get("/{job_id}", response_model=BackgroundJobResponse)
 async def get_job(
     job_id: str,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -191,7 +191,7 @@ async def update_job(
     job_id: str,
     update_data: BackgroundJobUpdate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -258,7 +258,7 @@ async def cancel_job(
     job_id: str,
     cancel_data: JobCancelRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -322,7 +322,7 @@ async def retry_job(
     job_id: str,
     retry_data: JobRetryRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -386,7 +386,7 @@ async def get_job_logs(
     job_id: str,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -432,7 +432,7 @@ async def get_job_logs(
 
 @router.get("/queue/stats", response_model=JobQueueStats)
 async def get_queue_stats(
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """

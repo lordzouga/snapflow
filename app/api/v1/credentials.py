@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.services.aws_service import AWSService
 from app.schemas.aws import (
     AWSCredentialCreate,
@@ -37,7 +37,7 @@ router = APIRouter()
 async def create_credential(
     credential_data: AWSCredentialCreate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -104,7 +104,7 @@ async def create_credential(
 async def list_credentials(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -143,7 +143,7 @@ async def list_credentials(
 @router.get("/{credential_id}", response_model=AWSCredentialResponse)
 async def get_credential(
     credential_id: str,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -188,7 +188,7 @@ async def update_credential(
     credential_id: str,
     update_data: AWSCredentialUpdate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -262,7 +262,7 @@ async def update_credential(
 async def delete_credential(
     credential_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -318,7 +318,7 @@ async def delete_credential(
 async def test_credential(
     credential_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -373,7 +373,7 @@ async def test_credential(
 
 @router.get("/default/credential", response_model=Optional[AWSCredentialResponse])
 async def get_default_credential(
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """

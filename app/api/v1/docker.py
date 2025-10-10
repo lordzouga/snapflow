@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.services.docker_service import DockerService
 from app.schemas.docker import (
     DockerImageParseRequest,
@@ -36,7 +36,7 @@ router = APIRouter()
 async def parse_registry_page(
     parse_request: DockerImageParseRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -104,7 +104,7 @@ async def list_images(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -145,7 +145,7 @@ async def list_images(
 @router.get("/{image_id}", response_model=DockerImageResponse)
 async def get_image(
     image_id: str,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -190,7 +190,7 @@ async def update_image(
     image_id: str,
     update_data: DockerImageUpdate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -254,7 +254,7 @@ async def update_image(
 async def delete_image(
     image_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -315,7 +315,7 @@ async def delete_image(
 async def reparse_image(
     image_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user),
     llm_provider: Optional[str] = Query(None)
 ):
@@ -378,7 +378,7 @@ async def reparse_image(
 
 @router.get("/registries/supported", response_model=SupportedRegistries)
 async def get_supported_registries(
-    db: AsyncSession = Depends(get_async_db)
+    db: AsyncSession = Depends(get_db_from_request)
 ):
     """
     Get list of supported Docker registries.

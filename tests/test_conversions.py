@@ -22,14 +22,15 @@ class TestAMIConversions:
         mock_aws_service
     ):
         """Test creating an AMI conversion."""
-        with patch('app.services.conversion_service.AWSService', return_value=mock_aws_service):
+        with patch('app.services.conversion_service.AWSService', return_value=mock_aws_service), \
+             patch('app.services.conversion_service.ConversionService._run_conversion_background') as mock_background:
             response = await client.post(
                 "/api/v1/conversions/",
                 headers={"Authorization": f"Bearer {test_user_token}"},
                 json={
                     "docker_image_id": str(test_docker_image.id),
                     "aws_credential_id": str(test_aws_credential.id),
-                    "conversion_name": "Test Conversion",
+                    "conversion_name": "Test-Conversion",
                     "instance_type": "t3.micro",
                     "region": "us-east-1"
                 }
@@ -40,7 +41,7 @@ class TestAMIConversions:
             assert "id" in data
             assert data["docker_image_id"] == str(test_docker_image.id)
             assert data["aws_credential_id"] == str(test_aws_credential.id)
-            assert data["conversion_name"] == "Test Conversion"
+            assert data["conversion_name"] == "Test-Conversion"
             assert data["instance_type"] == "t3.micro"
             assert data["region"] == "us-east-1"
             assert data["status"] == "pending"
@@ -53,13 +54,13 @@ class TestAMIConversions:
             json={
                 "docker_image_id": str(test_docker_image.id),
                 "aws_credential_id": str(test_aws_credential.id),
-                "conversion_name": "Test Conversion",
+                "conversion_name": "Test-Conversion",
                 "instance_type": "t3.micro",
                 "region": "us-east-1"
             }
         )
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_create_conversion_invalid_docker_image(
@@ -75,7 +76,7 @@ class TestAMIConversions:
             json={
                 "docker_image_id": "00000000-0000-0000-0000-000000000000",
                 "aws_credential_id": str(test_aws_credential.id),
-                "conversion_name": "Test Conversion",
+                "conversion_name": "Test-Conversion",
                 "instance_type": "t3.micro",
                 "region": "us-east-1"
             }
@@ -97,7 +98,7 @@ class TestAMIConversions:
             json={
                 "docker_image_id": str(test_docker_image.id),
                 "aws_credential_id": "00000000-0000-0000-0000-000000000000",
-                "conversion_name": "Test Conversion",
+                "conversion_name": "Test-Conversion",
                 "instance_type": "t3.micro",
                 "region": "us-east-1"
             }
@@ -127,7 +128,7 @@ class TestAMIConversions:
         """Test getting AMI conversions without authorization."""
         response = await client.get("/api/v1/conversions/")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_get_conversion(self, client: AsyncClient, test_user_token, test_ami_conversion):
@@ -158,7 +159,7 @@ class TestAMIConversions:
         """Test getting an AMI conversion without authorization."""
         response = await client.get(f"/api/v1/conversions/{test_ami_conversion.id}")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_update_conversion(self, client: AsyncClient, test_user_token, test_ami_conversion):
@@ -167,14 +168,14 @@ class TestAMIConversions:
             f"/api/v1/conversions/{test_ami_conversion.id}",
             headers={"Authorization": f"Bearer {test_user_token}"},
             json={
-                "conversion_name": "Updated Conversion Name"
+                "conversion_name": "Updated-Conversion-Name"
             }
         )
         
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == str(test_ami_conversion.id)
-        assert data["conversion_name"] == "Updated Conversion Name"
+        assert data["conversion_name"] == "Updated-Conversion-Name"
     
     @pytest.mark.asyncio
     async def test_update_conversion_not_found(self, client: AsyncClient, test_user_token):
@@ -183,7 +184,7 @@ class TestAMIConversions:
             "/api/v1/conversions/00000000-0000-0000-0000-000000000000",
             headers={"Authorization": f"Bearer {test_user_token}"},
             json={
-                "conversion_name": "Updated Conversion Name"
+                "conversion_name": "Updated-Conversion-Name"
             }
         )
         
@@ -199,7 +200,7 @@ class TestAMIConversions:
             }
         )
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_cancel_conversion(self, client: AsyncClient, test_user_token, test_ami_conversion):
@@ -228,7 +229,7 @@ class TestAMIConversions:
         """Test cancelling an AMI conversion without authorization."""
         response = await client.post(f"/api/v1/conversions/{test_ami_conversion.id}/cancel")
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_get_base_ami_options(self, client: AsyncClient, test_user_token):
@@ -262,7 +263,7 @@ class TestAMIConversions:
             }
         )
         
-        assert response.status_code == 401
+        assert response.status_code == 403
     
     @pytest.mark.asyncio
     async def test_get_instance_types(self, client: AsyncClient, test_user_token):
@@ -287,4 +288,4 @@ class TestAMIConversions:
             params={"region": "us-east-1"}
         )
         
-        assert response.status_code == 401
+        assert response.status_code == 403

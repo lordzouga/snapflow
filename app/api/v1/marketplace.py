@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.services.marketplace_service import MarketplaceService
 from app.schemas.marketplace import (
     MarketplaceProductCreate,
@@ -41,7 +41,7 @@ router = APIRouter()
 async def create_product(
     product_data: MarketplaceProductCreate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -114,7 +114,7 @@ async def create_product(
 async def list_products(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -153,7 +153,7 @@ async def list_products(
 @router.get("/products/{product_id}", response_model=MarketplaceProductResponse)
 async def get_product(
     product_id: str,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -198,7 +198,7 @@ async def update_product(
     product_id: str,
     update_data: MarketplaceProductUpdate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -272,7 +272,7 @@ async def submit_product(
     product_id: str,
     submit_data: MarketplaceProductSubmit,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -334,7 +334,7 @@ async def submit_product(
 @router.get("/products/{product_id}/status", response_model=MarketplaceProductStatus)
 async def get_product_status(
     product_id: str,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -378,7 +378,7 @@ async def get_product_status(
 async def create_pricing_dimension(
     pricing_data: PricingDimensionCreate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -445,7 +445,7 @@ async def list_pricing_dimensions(
     product_id: str,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -491,7 +491,7 @@ async def list_pricing_dimensions(
 
 @router.get("/categories", response_model=MarketplaceCategoryList)
 async def get_categories(
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """

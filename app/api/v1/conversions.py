@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import get_async_db
+from app.dependencies import get_db_from_request
 from app.services.conversion_service import ConversionService
 from app.schemas.conversion import (
     AMIConversionCreate,
@@ -37,7 +37,7 @@ router = APIRouter()
 async def create_conversion(
     conversion_data: AMIConversionCreate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -107,9 +107,10 @@ async def create_conversion(
 
 @router.get("/", response_model=AMIConversionList)
 async def list_conversions(
+    request: Request,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -145,10 +146,89 @@ async def list_conversions(
         )
 
 
+@router.post("/base-ami-options", response_model=dict)
+async def get_base_ami_options(
+    options: BaseAMIOptions,
+    request: Request,
+    db: AsyncSession = Depends(get_db_from_request),
+    current_user: dict = Depends(get_current_active_verified_user)
+):
+    """
+    Get base AMI options for a given OS and region.
+    
+    - **os_type**: Operating system type (linux/windows)
+    - **os_version**: Operating system version
+    - **architecture**: Architecture (default: x86_64)
+    - **region**: AWS region (default: us-east-1)
+    
+    Returns base AMI options.
+    """
+    try:
+        conversion_service = ConversionService(db)
+        
+        result = await conversion_service.get_base_ami_options(options)
+        
+        return result
+        
+    except ValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(
+            f"Failed to get base AMI options: {str(e)}",
+            extra={
+                "user_id": current_user["id"],
+                "request_id": getattr(request.state, "request_id", None)
+            }
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve base AMI options"
+        )
+
+
+@router.get("/instance-types", response_model=InstanceTypeList)
+async def get_instance_types(
+    request: Request,
+    region: str = Query("us-east-1"),
+    db: AsyncSession = Depends(get_db_from_request),
+    current_user: dict = Depends(get_current_active_verified_user)
+):
+    """
+    Get available EC2 instance types.
+    
+    - **region**: AWS region (default: us-east-1)
+    
+    Returns available instance types.
+    """
+    try:
+        conversion_service = ConversionService(db)
+        
+        result = await conversion_service.get_instance_types(region=region)
+        
+        return result
+        
+    except Exception as e:
+        logger.error(
+            f"Failed to get instance types: {str(e)}",
+            extra={
+                "user_id": current_user["id"],
+                "request_id": getattr(request.state, "request_id", None)
+            }
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve instance types"
+        )
+
+
 @router.get("/{conversion_id}", response_model=AMIConversionResponse)
 async def get_conversion(
     conversion_id: str,
-    db: AsyncSession = Depends(get_async_db),
+    request: Request,
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -193,7 +273,7 @@ async def update_conversion(
     conversion_id: str,
     update_data: AMIConversionUpdate,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -257,7 +337,7 @@ async def update_conversion(
 async def cancel_conversion(
     conversion_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_async_db),
+    db: AsyncSession = Depends(get_db_from_request),
     current_user: dict = Depends(get_current_active_verified_user)
 ):
     """
@@ -311,80 +391,4 @@ async def cancel_conversion(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to cancel AMI conversion"
-        )
-
-
-@router.post("/base-ami-options", response_model=dict)
-async def get_base_ami_options(
-    options: BaseAMIOptions,
-    db: AsyncSession = Depends(get_async_db),
-    current_user: dict = Depends(get_current_active_verified_user)
-):
-    """
-    Get base AMI options for a given OS and region.
-    
-    - **os_type**: Operating system type (linux/windows)
-    - **os_version**: Operating system version
-    - **architecture**: Architecture (default: x86_64)
-    - **region**: AWS region (default: us-east-1)
-    
-    Returns base AMI options.
-    """
-    try:
-        conversion_service = ConversionService(db)
-        
-        result = await conversion_service.get_base_ami_options(options)
-        
-        return result
-        
-    except ValidationError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e)
-        )
-    except Exception as e:
-        logger.error(
-            f"Failed to get base AMI options: {str(e)}",
-            extra={
-                "user_id": current_user["id"],
-                "request_id": getattr(request.state, "request_id", None)
-            }
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve base AMI options"
-        )
-
-
-@router.get("/instance-types", response_model=InstanceTypeList)
-async def get_instance_types(
-    region: str = Query("us-east-1"),
-    db: AsyncSession = Depends(get_async_db),
-    current_user: dict = Depends(get_current_active_verified_user)
-):
-    """
-    Get available EC2 instance types.
-    
-    - **region**: AWS region (default: us-east-1)
-    
-    Returns available instance types.
-    """
-    try:
-        conversion_service = ConversionService(db)
-        
-        result = await conversion_service.get_instance_types(region=region)
-        
-        return result
-        
-    except Exception as e:
-        logger.error(
-            f"Failed to get instance types: {str(e)}",
-            extra={
-                "user_id": current_user["id"],
-                "request_id": getattr(request.state, "request_id", None)
-            }
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to retrieve instance types"
         )

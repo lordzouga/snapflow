@@ -172,7 +172,7 @@ async def test_user_token(test_user):
 async def test_aws_credential(test_engine, test_user):
     """Create a test AWS credential."""
     from app.models.aws import AWSCredential
-    from app.core.security import encrypt_data
+    from app.core.security import encrypt_sensitive_data
     
     async_session = sessionmaker(
         test_engine, class_=AsyncSession, expire_on_commit=False
@@ -183,18 +183,17 @@ async def test_aws_credential(test_engine, test_user):
         aws_credential = AWSCredential(
             user_id=test_user.id,
             name="Test AWS Credential",
-            access_key_id=encrypt_data("test-access-key-id"),
-            secret_access_key=encrypt_data("test-secret-access-key"),
-            region="us-east-1",
-            account_id="123456789012",
-            is_active=True
+            aws_access_key_id_encrypted=encrypt_sensitive_data("test-access-key-id"),
+            aws_secret_access_key_encrypted=encrypt_sensitive_data("test-secret-access-key"),
+            aws_region="us-east-1"
         )
         
         session.add(aws_credential)
         await session.commit()
         await session.refresh(aws_credential)
         
-        return aws_credential
+        # Store the credential for cleanup
+        yield aws_credential
 
 
 @pytest_asyncio.fixture
@@ -215,14 +214,17 @@ async def test_docker_image(test_engine, test_user):
             image_tag="20.04",
             registry_type="dockerhub",
             parsed_data={"os": "linux", "architecture": "x86_64"},
-            llm_provider="openrouter"
+            llm_provider="openrouter",
+            os_type="linux",
+            architecture="x86_64"
         )
         
         session.add(docker_image)
         await session.commit()
         await session.refresh(docker_image)
         
-        return docker_image
+        # Store the image for cleanup
+        yield docker_image
 
 
 @pytest_asyncio.fixture
@@ -240,20 +242,25 @@ async def test_ami_conversion(test_engine, test_user, test_docker_image, test_aw
             user_id=test_user.id,
             docker_image_id=test_docker_image.id,
             aws_credential_id=test_aws_credential.id,
-            conversion_name="Test Conversion",
+            conversion_name="Test-Conversion",
             instance_type="t3.micro",
             region="us-east-1",
             ami_id="ami-12345678",
             ami_name="test-ami",
-            status="completed",
-            progress_percentage=100
+            status="pending",  # Changed to pending so it can be cancelled
+            progress_percentage=0
         )
         
         session.add(ami_conversion)
         await session.commit()
         await session.refresh(ami_conversion)
         
-        return ami_conversion
+        # Store the conversion for cleanup
+        yield ami_conversion
+        
+        # Clean up after test
+        await session.delete(ami_conversion)
+        await session.commit()
 
 
 @pytest_asyncio.fixture
@@ -325,8 +332,8 @@ async def test_background_job(test_engine, test_user, test_docker_image):
 
 
 # Mock fixtures for external services
-@pytest.fixture
-def mock_llm_service():
+@pytest_asyncio.fixture
+async def mock_llm_service():
     """Mock LLM service."""
     from unittest.mock import MagicMock
     
@@ -340,8 +347,8 @@ def mock_llm_service():
     return mock
 
 
-@pytest.fixture
-def mock_aws_service():
+@pytest_asyncio.fixture
+async def mock_aws_service():
     """Mock AWS service."""
     from unittest.mock import MagicMock
     
@@ -351,8 +358,8 @@ def mock_aws_service():
     return mock
 
 
-@pytest.fixture
-def mock_marketplace_service():
+@pytest_asyncio.fixture
+async def mock_marketplace_service():
     """Mock Marketplace service."""
     from unittest.mock import MagicMock
     
