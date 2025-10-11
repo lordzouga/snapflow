@@ -6,7 +6,7 @@ import json
 import uuid
 import asyncio
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -831,7 +831,7 @@ class MarketplaceService:
                 "status": status,
                 "change_set_id": product.change_set_id,
                 "error_message": None,
-                "last_updated": response.get("Entity", {}).get("LastModifiedDate", datetime.utcnow().isoformat())
+                "last_updated": response.get("Entity", {}).get("LastModifiedDate", datetime.now(timezone.utc).isoformat())
             }
             
         except Exception as e:

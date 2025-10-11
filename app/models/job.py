@@ -5,7 +5,7 @@ Background job-related database models.
 from sqlalchemy import Column, String, Text, Integer, ForeignKey, DateTime, Index
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .base import BaseModel
 
@@ -181,7 +181,7 @@ class BackgroundJob(BaseModel):
         return (
             self.is_failed() and 
             self.retry_count < self.max_retries and
-            (self.next_retry_at is None or self.next_retry_at <= datetime.utcnow())
+            (self.next_retry_at is None or self.next_retry_at <= datetime.now(timezone.utc))
         )
     
     def can_be_cancelled(self) -> bool:
@@ -196,7 +196,7 @@ class BackgroundJob(BaseModel):
     def start_job(self):
         """Mark job as started."""
         self.status = "running"
-        self.started_at = datetime.utcnow()
+        self.started_at = datetime.now(timezone.utc)
         self.progress_percentage = 0
         self.current_step = "Starting job"
     
@@ -220,7 +220,7 @@ class BackgroundJob(BaseModel):
             result_data: Job result data
         """
         self.status = "completed"
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.progress_percentage = 100
         self.current_step = "Completed"
         if result_data:
@@ -235,7 +235,7 @@ class BackgroundJob(BaseModel):
             error_details: Detailed error information
         """
         self.status = "failed"
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.error_message = error_message
         if error_details:
             self.error_details = error_details
@@ -247,7 +247,7 @@ class BackgroundJob(BaseModel):
     def cancel_job(self):
         """Mark job as cancelled."""
         self.status = "cancelled"
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.current_step = "Cancelled"
     
     def schedule_retry(self):
@@ -263,7 +263,7 @@ class BackgroundJob(BaseModel):
         jitter = exponential_delay * 0.1 * (0.5 - hash(str(self.id)) % 100 / 100)
         
         retry_delay = timedelta(seconds=exponential_delay + jitter)
-        self.next_retry_at = datetime.utcnow() + retry_delay
+        self.next_retry_at = datetime.now(timezone.utc) + retry_delay
         self.status = "pending"
         self.error_message = f"Retry {self.retry_count}/{self.max_retries} scheduled"
     
@@ -277,7 +277,7 @@ class BackgroundJob(BaseModel):
         if not self.started_at:
             return None
         
-        end_time = self.completed_at or datetime.utcnow()
+        end_time = self.completed_at or datetime.now(timezone.utc)
         return (end_time - self.started_at).total_seconds()
     
     def get_time_until_retry(self) -> float:
@@ -290,7 +290,7 @@ class BackgroundJob(BaseModel):
         if not self.next_retry_at:
             return None
         
-        return (self.next_retry_at - datetime.utcnow()).total_seconds()
+        return (self.next_retry_at - datetime.now(timezone.utc)).total_seconds()
     
     def is_timeout_reached(self) -> bool:
         """
@@ -302,7 +302,7 @@ class BackgroundJob(BaseModel):
         if not self.timeout_seconds or not self.started_at:
             return False
         
-        elapsed = (datetime.utcnow() - self.started_at).total_seconds()
+        elapsed = (datetime.now(timezone.utc) - self.started_at).total_seconds()
         return elapsed > self.timeout_seconds
     
     def get_job_data_field(self, field_path: str, default=None):

@@ -7,7 +7,7 @@ import uuid
 import asyncio
 import time
 from typing import Dict, Any, Optional, List, Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_, func
 from enum import Enum
@@ -28,6 +28,7 @@ from app.core.exceptions import (
     JobError
 )
 from app.core.logging import get_logger, AuditLogger
+from app.core.sse import sse_manager
 
 logger = get_logger(__name__)
 
@@ -39,6 +40,7 @@ class JobProcessor:
     
     def __init__(self, db: AsyncSession):
         self.db = db
+        self._cancelled_jobs = set()  # Track cancelled jobs
     
     async def process(self, job_id: str, metadata: Dict[str, Any] = None) -> Dict[str, Any]:
         """
@@ -55,37 +57,56 @@ class JobProcessor:
     
     async def update_progress(self, job_id: str, progress: int, step: str = None, message: str = None):
         """
-        Update job progress.
+        Update job progress and broadcast via SSE.
         
         Args:
             job_id: Job ID
             progress: Progress percentage (0-100)
             step: Current step description
             message: Progress message
+            
+        Raises:
+            JobError: If job is cancelled or update fails
         """
         try:
+            # Check if job is cancelled
+            if job_id in self._cancelled_jobs:
+                raise JobError("Job has been cancelled")
+            
             # Get job
             job = await self._get_job_by_id(job_id)
             if not job:
-                logger.error(f"Job {job_id} not found")
-                return
+                raise JobError(f"Job {job_id} not found")
             
-            # Update progress
-            job.progress_percentage = max(0, min(100, progress))
-            if step:
-                job.current_step = step
-            if message:
-                job.metadata = job.metadata or {}
-                job.metadata["progress_message"] = message
+            # Update progress within a transaction
+            from app.database import DatabaseTransaction
+            async with DatabaseTransaction(self.db):
+                job.progress_percentage = max(0, min(100, progress))
+                if step:
+                    job.current_step = step
+                if message:
+                    job.job_data = job.job_data or {}
+                    job.job_data["progress_message"] = message
             
-            await self.db.commit()
+            # Broadcast progress update via SSE
+            await sse_manager.broadcast_job_progress(
+                user_id=job.user_id,
+                job_id=job_id,
+                progress=progress,
+                step=step,
+                message=message
+            )
             
+        except JobError:
+            # Re-raise JobError without logging as error
+            raise
         except Exception as e:
             logger.error(f"Failed to update job progress: {str(e)}")
+            raise JobError(f"Failed to update job progress: {str(e)}")
     
     async def log(self, job_id: str, level: str, message: str, details: Dict[str, Any] = None):
         """
-        Log a message for a job.
+        Log a message for a job and broadcast via SSE.
         
         Args:
             job_id: Job ID
@@ -94,29 +115,89 @@ class JobProcessor:
             details: Additional details
         """
         try:
-            # Create log entry
-            log_entry = JobLog(
-                job_id=job_id,
-                timestamp=datetime.utcnow(),
-                level=level,
-                message=message,
-                details=details
-            )
+            # Get job for user_id
+            job = await self._get_job_by_id(job_id)
+            if not job:
+                logger.error(f"Job {job_id} not found")
+                return
             
-            self.db.add(log_entry)
-            await self.db.commit()
+            # Create log entry within a transaction
+            from app.database import DatabaseTransaction
+            async with DatabaseTransaction(self.db):
+                log_entry = JobLog(
+                    job_id=job_id,
+                    timestamp=datetime.now(timezone.utc),
+                    level=level,
+                    message=message,
+                    details=details
+                )
+                self.db.add(log_entry)
+            
+            # Broadcast log entry via SSE
+            await sse_manager.broadcast_job_log(
+                user_id=job.user_id,
+                job_id=job_id,
+                level=level,
+                message=message
+            )
             
         except Exception as e:
             logger.error(f"Failed to create job log: {str(e)}")
+    
+    async def cancel_job(self, job_id: str):
+        """
+        Mark a job as cancelled.
+        
+        Args:
+            job_id: Job ID
+        """
+        try:
+            # Add to cancelled set
+            self._cancelled_jobs.add(job_id)
+            
+            # Get job for broadcasting
+            job = await self._get_job_by_id(job_id)
+            if job:
+                await sse_manager.broadcast_job_status(
+                    user_id=job.user_id,
+                    job_id=job_id,
+                    status="cancelled",
+                    error_message="Job was cancelled by user"
+                )
+            
+            logger.info(f"Job {job_id} marked as cancelled")
+            
+        except Exception as e:
+            logger.error(f"Failed to cancel job {job_id}: {str(e)}")
+    
+    def is_job_cancelled(self, job_id: str) -> bool:
+        """
+        Check if a job is cancelled.
+        
+        Args:
+            job_id: Job ID
+            
+        Returns:
+            True if job is cancelled
+        """
+        return job_id in self._cancelled_jobs
     
     # Helper methods
     
     async def _get_job_by_id(self, job_id: str) -> Optional[BackgroundJob]:
         """Get job by ID."""
-        result = await self.db.execute(
-            select(BackgroundJob).where(BackgroundJob.id == job_id)
-        )
-        return result.scalar_one_or_none()
+        import uuid
+        try:
+            # Convert string to UUID for comparison
+            job_uuid = uuid.UUID(job_id) if isinstance(job_id, str) else job_id
+            
+            result = await self.db.execute(
+                select(BackgroundJob).where(BackgroundJob.id == job_uuid)
+            )
+            return result.scalar_one_or_none()
+        except (ValueError, AttributeError):
+            # Invalid UUID format
+            return None
 
 
 class DockerParseJobProcessor(JobProcessor):
@@ -299,7 +380,7 @@ class MarketplaceCreateJobProcessor(JobProcessor):
             
             # Update product with Marketplace product ID
             product.product_id = marketplace_product_id
-            await self.db.commit()
+            # Let the middleware handle the transaction
             
             await self.log(job_id, "INFO", "Marketplace product creation completed successfully")
             
@@ -353,7 +434,7 @@ class MarketplaceSubmitJobProcessor(JobProcessor):
             
             # Update status
             product.status = "submitted"
-            await self.db.commit()
+            # Let the middleware handle the transaction
             
             await self.log(job_id, "INFO", "Marketplace product submission completed successfully")
             
@@ -404,21 +485,25 @@ class JobService:
         """
         try:
             # Create job
+            # Store resource_id in job_data
+            job_data_dict = job_data.metadata or {}
+            job_data_dict["resource_id"] = job_data.resource_id
+            
             job = BackgroundJob(
                 user_id=user_id,
                 job_type=job_data.job_type,
-                resource_id=job_data.resource_id,
+                job_data=job_data_dict,
                 status=JobStatus.PENDING,
                 priority=job_data.priority,
                 max_retries=job_data.max_retries,
-                current_retries=0,
+                retry_count=0,
                 timeout_seconds=job_data.timeout_seconds,
-                progress_percentage=0,
-                metadata=job_data.metadata
+                progress_percentage=0
             )
             
             self.db.add(job)
-            await self.db.commit()
+            # Let the middleware handle the transaction
+            await self.db.flush()
             await self.db.refresh(job)
             
             # Log the creation
@@ -442,7 +527,7 @@ class JobService:
             return self._job_to_dict(job)
             
         except Exception as e:
-            await self.db.rollback()
+            # Let the middleware handle the transaction
             logger.error(f"Failed to create background job: {str(e)}")
             raise ValidationError("Failed to create background job")
     
@@ -471,8 +556,12 @@ class JobService:
             # Calculate offset
             offset = (page - 1) * size
             
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
             # Build query
-            query = select(BackgroundJob).where(BackgroundJob.user_id == user_id)
+            query = select(BackgroundJob).where(BackgroundJob.user_id == user_uuid)
             
             if job_type:
                 query = query.where(BackgroundJob.job_type == job_type)
@@ -486,7 +575,7 @@ class JobService:
             jobs = result.scalars().all()
             
             # Get total count
-            count_query = select(func.count(BackgroundJob.id)).where(BackgroundJob.user_id == user_id)
+            count_query = select(func.count(BackgroundJob.id)).where(BackgroundJob.user_id == user_uuid)
             
             if job_type:
                 count_query = count_query.where(BackgroundJob.job_type == job_type)
@@ -528,7 +617,15 @@ class JobService:
         """
         try:
             job = await self._get_job_by_id(job_id)
-            if not job or job.user_id != user_id:
+            
+            if not job:
+                raise NotFoundError("Background job not found")
+            
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
+            if job.user_id != user_uuid:
                 raise NotFoundError("Background job not found")
             
             return self._job_to_dict(job)
@@ -564,7 +661,14 @@ class JobService:
         """
         try:
             job = await self._get_job_by_id(job_id)
-            if not job or job.user_id != user_id:
+            if not job:
+                raise NotFoundError("Background job not found")
+            
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
+            if job.user_id != user_uuid:
                 raise NotFoundError("Background job not found")
             
             # Cannot update running jobs
@@ -576,7 +680,8 @@ class JobService:
             for field, value in update_dict.items():
                 setattr(job, field, value)
             
-            await self.db.commit()
+            # Let the middleware handle the transaction
+            await self.db.flush()
             await self.db.refresh(job)
             
             # Log the update
@@ -594,7 +699,7 @@ class JobService:
         except (NotFoundError, ValidationError):
             raise
         except Exception as e:
-            await self.db.rollback()
+            # Let the middleware handle the transaction
             logger.error(f"Failed to update background job: {str(e)}")
             raise ValidationError("Failed to update background job")
     
@@ -623,23 +728,41 @@ class JobService:
         """
         try:
             job = await self._get_job_by_id(job_id)
-            if not job or job.user_id != user_id:
+            if not job:
+                raise NotFoundError("Background job not found")
+            
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
+            if job.user_id != user_uuid:
                 raise NotFoundError("Background job not found")
             
             # Check if job can be cancelled
             if job.status not in [JobStatus.PENDING, JobStatus.RUNNING]:
                 raise ValidationError("Job cannot be cancelled")
             
+            # Store original status to check if job was running
+            was_running = job.status == JobStatus.RUNNING
+            
             # Cancel the job
             job.status = JobStatus.CANCELLED
-            job.completed_at = datetime.utcnow()
+            job.completed_at = datetime.now(timezone.utc)
             
-            # Add cancellation reason to metadata
+            # Add cancellation reason to job_data
             if cancel_data.reason:
-                job.metadata = job.metadata or {}
-                job.metadata["cancellation_reason"] = cancel_data.reason
+                job.job_data = job.job_data or {}
+                job.job_data["cancellation_reason"] = cancel_data.reason
             
-            await self.db.commit()
+            # Let the middleware handle the transaction
+            
+            # If job was running, signal cancellation to processor
+            if was_running:
+                # Get processor and cancel the job
+                processor_class = self._processors.get(job.job_type)
+                if processor_class:
+                    processor = processor_class(self.db)
+                    await processor.cancel_job(str(job.id))
             
             # Log the cancellation
             AuditLogger.log_action(
@@ -651,12 +774,16 @@ class JobService:
                 client_ip=client_ip
             )
             
-            return {"message": "Background job cancelled successfully"}
+            return {
+                "message": "Background job cancelled successfully",
+                "job_id": job_id,
+                "status": "cancelling"
+            }
             
         except (NotFoundError, ValidationError):
             raise
         except Exception as e:
-            await self.db.rollback()
+            # Let the middleware handle the transaction
             logger.error(f"Failed to cancel background job: {str(e)}")
             raise ValidationError("Failed to cancel background job")
     
@@ -685,26 +812,33 @@ class JobService:
         """
         try:
             job = await self._get_job_by_id(job_id)
-            if not job or job.user_id != user_id:
+            if not job:
+                raise NotFoundError("Background job not found")
+            
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
+            if job.user_id != user_uuid:
                 raise NotFoundError("Background job not found")
             
             # Check if job can be retried
             if job.status != JobStatus.FAILED:
                 raise ValidationError("Only failed jobs can be retried")
             
-            if job.current_retries >= job.max_retries:
+            if job.retry_count >= job.max_retries:
                 raise ValidationError("Job has reached maximum number of retries")
             
             # Reset job status
             job.status = JobStatus.PENDING
-            job.current_retries += 1
+            job.retry_count += 1
             job.error_message = None
             
             if retry_data.reset_progress:
                 job.progress_percentage = 0
                 job.current_step = None
             
-            await self.db.commit()
+            # Let the middleware handle the transaction
             
             # Log the retry
             AuditLogger.log_action(
@@ -726,7 +860,7 @@ class JobService:
         except (NotFoundError, ValidationError):
             raise
         except Exception as e:
-            await self.db.rollback()
+            # Let the middleware handle the transaction
             logger.error(f"Failed to retry background job: {str(e)}")
             raise ValidationError("Failed to retry background job")
     
@@ -755,7 +889,14 @@ class JobService:
         try:
             # Check if job exists and belongs to user
             job = await self._get_job_by_id(job_id)
-            if not job or job.user_id != user_id:
+            if not job:
+                raise NotFoundError("Background job not found")
+            
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
+            if job.user_id != user_uuid:
                 raise NotFoundError("Background job not found")
             
             # Calculate offset
@@ -805,12 +946,16 @@ class JobService:
         """
         try:
             # Get counts by status
+            # Convert user_id to UUID for comparison
+            import uuid
+            user_uuid = uuid.UUID(user_id) if isinstance(user_id, str) else user_id
+            
             result = await self.db.execute(
                 select(
                     BackgroundJob.status,
                     func.count(BackgroundJob.id).label("count")
                 )
-                .where(BackgroundJob.user_id == user_id)
+                .where(BackgroundJob.user_id == user_uuid)
                 .group_by(BackgroundJob.status)
             )
             status_counts = {row.status: row.count for row in result}
@@ -821,7 +966,7 @@ class JobService:
                     BackgroundJob.job_type,
                     func.count(BackgroundJob.id).label("count")
                 )
-                .where(BackgroundJob.user_id == user_id)
+                .where(BackgroundJob.user_id == user_uuid)
                 .group_by(BackgroundJob.job_type)
             )
             type_counts = {row.job_type: row.count for row in result}
@@ -841,7 +986,7 @@ class JobService:
                         func.count(BackgroundJob.id).label("count")
                     )
                     .where(and_(
-                        BackgroundJob.user_id == user_id,
+                        BackgroundJob.user_id == user_uuid,
                         BackgroundJob.job_type == job_type
                     ))
                     .group_by(BackgroundJob.status)
@@ -876,111 +1021,157 @@ class JobService:
     
     async def _run_job_background(self, job_id: str):
         """
-        Run a job in the background.
+        Run a job in the background within a transaction.
         
         Args:
             job_id: Job ID
         """
-        try:
-            # Check if job is already running
-            if job_id in self._running_jobs:
-                logger.warning(f"Job {job_id} is already running")
-                return
-            
-            # Mark as running
-            self._running_jobs[job_id] = True
-            
-            # Get job
-            job = await self._get_job_by_id(job_id)
-            if not job:
-                logger.error(f"Job {job_id} not found")
-                return
-            
-            # Check if job can be run
-            if job.status != JobStatus.PENDING:
-                logger.warning(f"Job {job_id} is not in pending status")
-                return
-            
-            # Start the job
-            job.status = JobStatus.RUNNING
-            job.started_at = datetime.utcnow()
-            await self.db.commit()
-            
-            # Get processor
-            processor_class = self._processors.get(job.job_type)
-            if not processor_class:
-                raise JobError(f"No processor found for job type: {job.job_type}")
-            
-            processor = processor_class(self.db)
-            
-            # Create initial log entry
-            await processor.log(job_id, "INFO", f"Starting job: {job.job_type.value}")
-            
-            # Process the job
+        # Create a new database session for background processing
+        from app.database import AsyncSessionLocal, DatabaseTransaction
+        
+        async with AsyncSessionLocal() as db:
             try:
-                # Set timeout
-                timeout = job.timeout_seconds
+                # Check if job is already running
+                if job_id in self._running_jobs:
+                    logger.warning(f"Job {job_id} is already running")
+                    return
                 
-                # Run the job with timeout
-                result = await asyncio.wait_for(
-                    processor.process(job_id, job.metadata),
-                    timeout=timeout
+                # Mark as running
+                self._running_jobs[job_id] = True
+                
+                # Get job
+                result = await db.execute(
+                    select(BackgroundJob).where(BackgroundJob.id == job_id)
+                )
+                job = result.scalar_one_or_none()
+                
+                if not job:
+                    logger.error(f"Job {job_id} not found")
+                    return
+                
+                # Check if job can be run
+                if job.status != JobStatus.PENDING:
+                    logger.warning(f"Job {job_id} is not in pending status")
+                    return
+                
+                # Start the job within a transaction
+                async with DatabaseTransaction(db):
+                    job.status = JobStatus.RUNNING
+                    job.started_at = datetime.now(timezone.utc)
+                
+                # Broadcast status change
+                await sse_manager.broadcast_job_status(
+                    user_id=job.user_id,
+                    job_id=job_id,
+                    status="running"
                 )
                 
-                # Mark as completed
-                job.status = JobStatus.COMPLETED
-                job.completed_at = datetime.utcnow()
-                job.progress_percentage = 100
-                job.current_step = "Completed"
-                job.result = result
+                # Get processor
+                processor_class = self._processors.get(job.job_type)
+                if not processor_class:
+                    raise JobError(f"No processor found for job type: {job.job_type}")
                 
-                await processor.log(job_id, "INFO", "Job completed successfully")
+                processor = processor_class(db)
                 
-            except asyncio.TimeoutError:
-                # Mark as failed due to timeout
-                job.status = JobStatus.FAILED
-                job.completed_at = datetime.utcnow()
-                job.error_message = "Job timed out"
+                # Create initial log entry
+                await processor.log(job_id, "INFO", f"Starting job: {job.job_type}")
                 
-                await processor.log(job_id, "ERROR", "Job timed out")
+                # Process the job
+                try:
+                    # Set timeout
+                    timeout = job.timeout_seconds
+                    
+                    # Run the job with timeout
+                    result = await asyncio.wait_for(
+                        processor.process(job_id, job.job_data),
+                        timeout=timeout
+                    )
+                    
+                    # Mark as completed within a transaction
+                    async with DatabaseTransaction(db):
+                        job.status = JobStatus.COMPLETED
+                        job.completed_at = datetime.now(timezone.utc)
+                        job.progress_percentage = 100
+                        job.current_step = "Completed"
+                        job.result = result
+                    
+                    await processor.log(job_id, "INFO", "Job completed successfully")
+                    
+                    # Broadcast completion
+                    await sse_manager.broadcast_job_completed(
+                        user_id=job.user_id,
+                        job_id=job_id,
+                        result=result
+                    )
+                    
+                except asyncio.TimeoutError:
+                    # Mark as failed due to timeout within a transaction
+                    async with DatabaseTransaction(db):
+                        job.status = JobStatus.FAILED
+                        job.completed_at = datetime.now(timezone.utc)
+                        job.error_message = "Job timed out"
+                    
+                    await processor.log(job_id, "ERROR", "Job timed out")
+                    
+                    # Broadcast failure
+                    await sse_manager.broadcast_job_status(
+                        user_id=job.user_id,
+                        job_id=job_id,
+                        status="failed",
+                        error_message="Job timed out"
+                    )
+                    
+                except Exception as e:
+                    # Mark as failed within a transaction
+                    async with DatabaseTransaction(db):
+                        job.status = JobStatus.FAILED
+                        job.completed_at = datetime.now(timezone.utc)
+                        job.error_message = str(e)
+                    
+                    await processor.log(job_id, "ERROR", f"Job failed: {str(e)}")
+                    
+                    # Broadcast failure
+                    await sse_manager.broadcast_job_status(
+                        user_id=job.user_id,
+                        job_id=job_id,
+                        status="failed",
+                        error_message=str(e)
+                    )
+                    
+                    # Check if job can be retried
+                    if job.retry_count < job.max_retries:
+                        async with DatabaseTransaction(db):
+                            job.status = JobStatus.PENDING
+                            job.error_message = f"Job failed, will retry: {str(e)}"
+                        
+                        await processor.log(job_id, "INFO", f"Job will be retried: {job.retry_count + 1}/{job.max_retries}")
+                        
+                        # Schedule retry
+                        asyncio.create_task(
+                            self._schedule_job_retry(job_id)
+                        )
                 
             except Exception as e:
-                # Mark as failed
-                job.status = JobStatus.FAILED
-                job.completed_at = datetime.utcnow()
-                job.error_message = str(e)
+                logger.error(f"Background job failed: {str(e)}")
                 
-                await processor.log(job_id, "ERROR", f"Job failed: {str(e)}")
-                
-                # Check if job can be retried
-                if job.current_retries < job.max_retries:
-                    job.status = JobStatus.PENDING
-                    job.error_message = f"Job failed, will retry: {str(e)}"
-                    
-                    await processor.log(job_id, "INFO", f"Job will be retried: {job.current_retries + 1}/{job.max_retries}")
-                    
-                    # Schedule retry
-                    asyncio.create_task(
-                        self._schedule_job_retry(job_id)
+                # Mark as failed within a transaction
+                try:
+                    result = await db.execute(
+                        select(BackgroundJob).where(BackgroundJob.id == job_id)
                     )
-            
-            await self.db.commit()
-            
-        except Exception as e:
-            logger.error(f"Background job failed: {str(e)}")
-            
-            # Mark as failed
-            try:
-                job.status = JobStatus.FAILED
-                job.completed_at = datetime.utcnow()
-                job.error_message = str(e)
-                await self.db.commit()
-            except Exception as db_error:
-                logger.error(f"Failed to update job status: {str(db_error)}")
-        finally:
-            # Clean up
-            if job_id in self._running_jobs:
-                del self._running_jobs[job_id]
+                    job = result.scalar_one_or_none()
+                    
+                    if job:
+                        async with DatabaseTransaction(db):
+                            job.status = JobStatus.FAILED
+                            job.completed_at = datetime.now(timezone.utc)
+                            job.error_message = str(e)
+                except Exception as db_error:
+                    logger.error(f"Failed to update job status: {str(db_error)}")
+            finally:
+                # Clean up
+                if job_id in self._running_jobs:
+                    del self._running_jobs[job_id]
     
     async def _schedule_job_retry(self, job_id: str):
         """
@@ -989,54 +1180,70 @@ class JobService:
         Args:
             job_id: Job ID
         """
-        try:
-            # Get job
-            job = await self._get_job_by_id(job_id)
-            if not job:
-                logger.error(f"Job {job_id} not found")
-                return
-            
-            # Calculate retry delay (exponential backoff)
-            base_delay = 60  # 1 minute
-            max_delay = 3600  # 1 hour
-            delay = min(base_delay * (2 ** job.current_retries), max_delay)
-            
-            logger.info(f"Scheduling job retry for {job_id} in {delay} seconds")
-            
-            # Wait for delay
-            await asyncio.sleep(delay)
-            
-            # Run the job
-            await self._run_job_background(job_id)
-            
-        except Exception as e:
-            logger.error(f"Failed to schedule job retry: {str(e)}")
+        # Create a new database session for retry scheduling
+        from app.database import AsyncSessionLocal
+        
+        async with AsyncSessionLocal() as db:
+            try:
+                # Get job
+                result = await db.execute(
+                    select(BackgroundJob).where(BackgroundJob.id == job_id)
+                )
+                job = result.scalar_one_or_none()
+                
+                if not job:
+                    logger.error(f"Job {job_id} not found")
+                    return
+                
+                # Calculate retry delay (exponential backoff)
+                base_delay = 60  # 1 minute
+                max_delay = 3600  # 1 hour
+                delay = min(base_delay * (2 ** job.retry_count), max_delay)
+                
+                logger.info(f"Scheduling job retry for {job_id} in {delay} seconds")
+                
+                # Wait for delay
+                await asyncio.sleep(delay)
+                
+                # Run the job
+                await self._run_job_background(job_id)
+                
+            except Exception as e:
+                logger.error(f"Failed to schedule job retry: {str(e)}")
     
     # Helper methods
     
     async def _get_job_by_id(self, job_id: str) -> Optional[BackgroundJob]:
         """Get job by ID."""
-        result = await self.db.execute(
-            select(BackgroundJob).where(BackgroundJob.id == job_id)
-        )
-        return result.scalar_one_or_none()
+        import uuid
+        try:
+            # Convert string to UUID for comparison
+            job_uuid = uuid.UUID(job_id) if isinstance(job_id, str) else job_id
+            
+            result = await self.db.execute(
+                select(BackgroundJob).where(BackgroundJob.id == job_uuid)
+            )
+            return result.scalar_one_or_none()
+        except (ValueError, AttributeError):
+            # Invalid UUID format
+            return None
     
     def _job_to_dict(self, job: BackgroundJob) -> Dict[str, Any]:
         """Convert job to dictionary."""
         return {
             "id": str(job.id),
             "job_type": job.job_type,
-            "resource_id": job.resource_id,
+            "resource_id": job.job_data.get("resource_id") if job.job_data else None,
             "status": job.status,
             "priority": job.priority,
             "max_retries": job.max_retries,
-            "current_retries": job.current_retries,
+            "current_retries": job.retry_count,
             "timeout_seconds": job.timeout_seconds,
             "progress_percentage": job.progress_percentage,
             "current_step": job.current_step,
             "result": job.result,
             "error_message": job.error_message,
-            "metadata": job.metadata,
+            "metadata": job.job_data,
             "started_at": job.started_at.isoformat() if job.started_at else None,
             "completed_at": job.completed_at.isoformat() if job.completed_at else None,
             "created_at": job.created_at.isoformat(),

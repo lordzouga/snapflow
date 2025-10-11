@@ -41,6 +41,57 @@ def pytest_configure(config):
     )
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def cleanup_database_after_test(request, test_engine):
+    """Clean up the database after each test."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy import text
+    
+    async_session = sessionmaker(
+        test_engine, class_=AsyncSession, expire_on_commit=False
+    )
+    
+    # Register a finalizer to run after the test
+    def finalizer():
+        # Clean up after the test
+        async def cleanup():
+            async with async_session() as session:
+                # Delete all data from tables in reverse order of dependencies
+                # to avoid foreign key constraint violations
+                tables = [
+                    "marketplace_products",
+                    "ami_conversions",
+                    "background_jobs",
+                    "docker_images",
+                    "aws_credentials",
+                    "users"
+                ]
+                
+                for table in tables:
+                    try:
+                        await session.execute(text(f"DELETE FROM {table}"))
+                        await session.commit()
+                    except Exception as e:
+                        # Ignore errors if table doesn't exist or other issues
+                        print(f"Error cleaning up table {table}: {e}")
+        
+        # Run the cleanup in the current event loop
+        import asyncio
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            # If the loop is already running, create a task
+            asyncio.create_task(cleanup())
+        else:
+            # If the loop is not running, run the coroutine directly
+            loop.run_until_complete(cleanup())
+    
+    # Add the finalizer to the test node
+    request.addfinalizer(finalizer)
+
+
+
+
 @pytest.fixture(scope="session")
 def create_test_database():
     """Create test database if it doesn't exist."""
@@ -154,10 +205,6 @@ async def test_user(test_engine):
         
         # Store the user for cleanup
         yield user
-        
-        # Clean up after test
-        await session.delete(user)
-        await session.commit()
 
 
 @pytest_asyncio.fixture
@@ -225,10 +272,6 @@ async def test_docker_image(test_engine, test_user):
         
         # Store the image for cleanup
         yield docker_image
-        
-        # Clean up after test
-        await session.delete(docker_image)
-        await session.commit()
 
 
 @pytest_asyncio.fixture
@@ -261,10 +304,8 @@ async def test_ami_conversion(test_engine, test_user, test_docker_image, test_aw
         
         # Store the conversion for cleanup
         yield ami_conversion
-        
-        # Clean up after test
-        await session.delete(ami_conversion)
-        await session.commit()
+
+
 
 
 @pytest_asyncio.fixture
@@ -302,7 +343,8 @@ async def test_marketplace_product(test_engine, test_user, test_ami_conversion):
         await session.commit()
         await session.refresh(marketplace_product)
         
-        return marketplace_product
+        # Store the product for cleanup
+        yield marketplace_product
 
 
 @pytest_asyncio.fixture
@@ -332,7 +374,8 @@ async def test_background_job(test_engine, test_user, test_docker_image):
         await session.commit()
         await session.refresh(background_job)
         
-        return background_job
+        # Store the job for cleanup
+        yield background_job
 
 
 # Mock fixtures for external services
@@ -372,3 +415,36 @@ async def mock_marketplace_service():
     mock.create_marketplace_product.return_value = "prod-1234567890abcdef"
     
     return mock
+
+
+@pytest_asyncio.fixture
+async def cleanup_sse_connections():
+    """Clean up SSE connections after tests."""
+    from app.core.sse import sse_manager
+    import asyncio
+    
+    yield
+    
+    # Clean up all SSE connections after the test
+    try:
+        # Get a copy of the connections to avoid modifying during iteration
+        connections_copy = {}
+        for user_id, queues in sse_manager.connections.items():
+            connections_copy[user_id] = list(queues)
+        
+        # Disconnect all connections
+        for user_id, queues in connections_copy.items():
+            for queue in queues:
+                try:
+                    await sse_manager.disconnect(user_id, queue)
+                except Exception as e:
+                    print(f"Error disconnecting SSE connection: {e}")
+        
+        # Clear the connections dictionary
+        sse_manager.connections.clear()
+        sse_manager.connection_metadata.clear()
+        
+        # Give a moment for cleanup to complete
+        await asyncio.sleep(0.1)
+    except Exception as e:
+        print(f"Error during SSE cleanup: {e}")

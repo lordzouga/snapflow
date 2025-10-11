@@ -14,10 +14,10 @@ class TestAMIConversions:
     
     @pytest.mark.asyncio
     async def test_create_conversion(
-        self, 
-        client: AsyncClient, 
-        test_user_token, 
-        test_docker_image, 
+        self,
+        client: AsyncClient,
+        test_user_token,
+        test_docker_image,
         test_aws_credential,
         mock_aws_service
     ):

@@ -3,7 +3,7 @@ Authentication and authorization utilities.
 """
 
 from typing import Optional, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -346,8 +346,8 @@ class SessionManager:
         self.sessions[session_token] = {
             "user_id": user_id,
             "data": session_data,
-            "created_at": datetime.utcnow(),
-            "last_accessed": datetime.utcnow()
+            "created_at": datetime.now(timezone.utc),
+            "last_accessed": datetime.now(timezone.utc)
         }
         
         return session_token
@@ -367,7 +367,7 @@ class SessionManager:
             return None
         
         # Update last accessed time
-        session["last_accessed"] = datetime.utcnow()
+        session["last_accessed"] = datetime.now(timezone.utc)
         
         return session
     
@@ -393,7 +393,7 @@ class SessionManager:
         Args:
             max_age_hours: Maximum session age in hours
         """
-        cutoff_time = datetime.utcnow() - timedelta(hours=max_age_hours)
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
         
         expired_sessions = [
             token for token, session in self.sessions.items()

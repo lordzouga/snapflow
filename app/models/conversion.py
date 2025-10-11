@@ -5,7 +5,7 @@ AMI conversion-related database models.
 from sqlalchemy import Column, String, Text, Integer, ForeignKey, DateTime, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .base import BaseModel
 
@@ -219,7 +219,7 @@ class AMIConversion(BaseModel):
     def start_conversion(self):
         """Mark conversion as started."""
         self.status = "running"
-        self.started_at = datetime.utcnow()
+        self.started_at = datetime.now(timezone.utc)
         self.progress_percentage = 10
         self.current_step = "Launching EC2 instance"
     
@@ -243,7 +243,7 @@ class AMIConversion(BaseModel):
         """
         self.status = "completed"
         self.ami_id = ami_id
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.progress_percentage = 100
         self.current_step = "Completed"
     
@@ -256,13 +256,13 @@ class AMIConversion(BaseModel):
         """
         self.status = "failed"
         self.error_message = error_message
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.current_step = "Failed"
     
     def cancel_conversion(self):
         """Mark conversion as cancelled."""
         self.status = "cancelled"
-        self.completed_at = datetime.utcnow()
+        self.completed_at = datetime.now(timezone.utc)
         self.current_step = "Cancelled"
     
     def get_duration(self) -> float:
@@ -275,7 +275,7 @@ class AMIConversion(BaseModel):
         if not self.started_at:
             return None
         
-        end_time = self.completed_at or datetime.utcnow()
+        end_time = self.completed_at or datetime.now(timezone.utc)
         return (end_time - self.started_at).total_seconds()
     
     def get_tags_dict(self) -> dict:
