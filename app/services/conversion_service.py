@@ -2,11 +2,9 @@
 Conversion service for managing Docker image to AMI conversions.
 """
 
-import json
 import uuid
 import asyncio
-from typing import Dict, Any, Optional, List
-from datetime import datetime
+from typing import Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -22,8 +20,6 @@ from app.services.aws_service import AWSService
 from app.core.exceptions import (
     ValidationError,
     NotFoundError,
-    ConflictError,
-    AWSError,
     ConversionError
 )
 from app.core.logging import get_logger, AuditLogger
@@ -1128,13 +1124,13 @@ usermod -a -G docker ec2-user
             logger.error(f"Failed to clean up conversion resources: {str(e)}")
             # Don't raise error as cleanup is not critical
     
-    def _get_default_base_ami(self, docker_image: DockerImage) -> str:
+    def _get_default_base_ami(self, docker_image: DockerImage = None) -> str:
         """
         Get default base AMI for a Docker image.
-        
+
         Args:
-            docker_image: Docker image object
-            
+            docker_image: Docker image object (currently unused, reserved for future use)
+
         Returns:
             Default base AMI ID
         """

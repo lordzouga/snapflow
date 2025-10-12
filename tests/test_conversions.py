@@ -4,9 +4,7 @@ Tests for AMI conversions endpoints.
 
 import pytest
 from httpx import AsyncClient
-from unittest.mock import patch, MagicMock
-
-from app.models.conversion import AMIConversion
+from unittest.mock import patch
 
 
 class TestAMIConversions:

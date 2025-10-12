@@ -4,11 +4,9 @@ Server-Sent Events (SSE) manager for real-time updates.
 
 import json
 import asyncio
-from typing import Dict, Set, Optional, Any
+from typing import Dict, Set, Any
 from datetime import datetime, timezone
 from fastapi import Request
-from sse_starlette.sse import EventSourceResponse
-import logging
 
 from app.core.logging import get_logger
 

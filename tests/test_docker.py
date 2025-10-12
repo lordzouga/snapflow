@@ -6,8 +6,6 @@ import pytest
 from httpx import AsyncClient
 from unittest.mock import patch, MagicMock
 
-from app.models.docker import DockerImage
-
 
 class TestDockerImages:
     """Test Docker images endpoints."""

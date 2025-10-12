@@ -252,7 +252,6 @@ class BackgroundJob(BaseModel):
     
     def schedule_retry(self):
         """Schedule a retry for the job."""
-        import math
         from datetime import timedelta
         
         self.retry_count += 1

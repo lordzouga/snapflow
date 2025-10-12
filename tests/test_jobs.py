@@ -6,10 +6,8 @@ import pytest
 import json
 import asyncio
 from httpx import AsyncClient
-from unittest.mock import patch, MagicMock, AsyncMock
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.job import BackgroundJob
 from app.schemas.job import JobType, JobStatus
 
 
