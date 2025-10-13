@@ -38,8 +38,8 @@ class DockerImageParseRequest(BaseModel):
     @classmethod
     def validate_llm_provider(cls, v):
         """Validate LLM provider."""
-        if v and v not in ["openrouter"]:
-            raise ValueError("LLM provider must be: openrouter")
+        if v and v not in ["openai", "deepseek", "openrouter"]:
+            raise ValueError("LLM provider must be: openai, deepseek, or openrouter")
         return v
     
     model_config = {
@@ -181,8 +181,8 @@ class LLMProviderConfig(BaseModel):
     @classmethod
     def validate_provider(cls, v):
         """Validate provider."""
-        if v not in ["openrouter"]:
-            raise ValueError("Provider must be: openrouter")
+        if v not in ["openai", "deepseek", "openrouter"]:
+            raise ValueError("Provider must be: openai, deepseek, or openrouter")
         return v
     
     @field_validator('temperature')

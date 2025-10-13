@@ -312,16 +312,26 @@ class SnapFlowCLI:
         if providers_response and 'providers' in providers_response:
             if self.console:
                 table = Table(title="Available LLM Providers")
+                table.add_column("No.", style="cyan", width=4)
                 table.add_column("Name", style="cyan")
                 table.add_column("Description", style="white")
 
-                for provider in providers_response['providers']:
-                    table.add_row(provider['name'], provider['description'])
+                for i, provider in enumerate(providers_response['providers'], 1):
+                    table.add_row(str(i), provider['name'], provider['description'])
 
                 self.console.print(table)
 
-            llm_provider = Prompt.ask("Choose LLM provider",
-                                     default=providers_response['providers'][0]['name'])
+                # Create a numbered choice prompt
+                provider_choices = [str(i) for i in range(1, len(providers_response['providers']) + 1)]
+                provider_choice = Prompt.ask(
+                    "Choose LLM provider (enter number)",
+                    choices=provider_choices,
+                    default="1"
+                )
+                
+                # Map the number back to the provider name
+                provider_index = int(provider_choice) - 1
+                llm_provider = providers_response['providers'][provider_index]['name']
         else:
             llm_provider = "openrouter"  # default
 

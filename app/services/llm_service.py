@@ -8,6 +8,7 @@ from typing import Dict, Any, Optional, List
 from abc import ABC, abstractmethod
 import aiohttp
 from bs4 import BeautifulSoup
+from openai import AsyncOpenAI
 
 from app.config import settings
 from app.core.exceptions import LLMError, ValidationError
@@ -36,19 +37,22 @@ class LLMProvider(ABC):
         pass
 
 
-class OpenRouterProvider(LLMProvider):
+class OpenAICompatibleProvider(LLMProvider):
     """
-    OpenRouter LLM provider.
+    OpenAI-compatible LLM provider that can work with OpenAI, DeepSeek, OpenRouter, etc.
     """
     
-    def __init__(self, api_key: str, model: str = "openai/gpt-3.5-turbo"):
-        self.api_key = api_key
+    def __init__(self, api_key: str, base_url: str, model: str, provider_name: str):
+        self.client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url
+        )
         self.model = model
-        self.base_url = "https://openrouter.ai/api/v1"
+        self.provider_name = provider_name
     
     async def parse_docker_registry_page(self, url: str, html_content: str) -> Dict[str, Any]:
         """
-        Parse Docker registry page using OpenRouter.
+        Parse Docker registry page using OpenAI-compatible API.
         
         Args:
             url: Registry page URL
@@ -91,43 +95,21 @@ class OpenRouterProvider(LLMProvider):
             Return only the JSON object, no additional text.
             """
             
-            # Prepare request
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://snapflow.com",
-                "X-Title": "SnapFlow Docker Registry Parser"
-            }
-            
-            data = {
-                "model": self.model,
-                "messages": [
+            # Call OpenAI-compatible API
+            response = await self.client.chat.completions.create(
+                model=self.model,
+                messages=[
                     {"role": "system", "content": "You are a helpful assistant that parses Docker Hub pages and extracts image information in JSON format."},
                     {"role": "user", "content": prompt}
                 ],
-                "temperature": 0.1,
-                "max_tokens": 1000
-            }
+                temperature=0.1,
+                max_tokens=1000
+            )
             
-            # Call OpenRouter API
-            timeout = aiohttp.ClientTimeout(total=60)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(
-                    f"{self.base_url}/chat/completions",
-                    headers=headers,
-                    json=data
-                ) as response:
-                    if response.status != 200:
-                        error_text = await response.text()
-                        logger.error(f"OpenRouter API error: {response.status} - {error_text}")
-                        raise LLMError(f"OpenRouter API error: {response.status}")
-                    
-                    response_data = await response.json()
-                    
-                    if "choices" not in response_data or not response_data["choices"]:
-                        raise LLMError("Invalid response from OpenRouter API")
-                    
-                    content = response_data["choices"][0]["message"]["content"]
+            if not response.choices:
+                raise LLMError(f"No response from {self.provider_name} API")
+            
+            content = response.choices[0].message.content
             
             # Extract JSON from response
             try:
@@ -142,12 +124,32 @@ class OpenRouterProvider(LLMProvider):
                 else:
                     raise ValueError("No JSON found in response")
             except json.JSONDecodeError as e:
-                logger.error(f"Failed to parse JSON from OpenRouter response: {e}")
+                logger.error(f"Failed to parse JSON from {self.provider_name} response: {e}")
                 raise LLMError(f"Failed to parse response: {str(e)}")
                 
         except Exception as e:
-            logger.error(f"OpenRouter API error: {str(e)}")
-            raise LLMError(f"OpenRouter API error: {str(e)}")
+            logger.error(f"{self.provider_name} API error: {str(e)}")
+            raise LLMError(f"{self.provider_name} API error: {str(e)}")
+
+
+# Provider configurations
+PROVIDER_CONFIGS = {
+    "openai": {
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-3.5-turbo",
+        "env_key": "openai_api_key"
+    },
+    "deepseek": {
+        "base_url": "https://api.deepseek.com",
+        "default_model": "deepseek-chat",
+        "env_key": "deepseek_api_key"
+    },
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "openai/gpt-3.5-turbo",
+        "env_key": "openrouter_api_key"
+    }
+}
 
 
 class LLMService:
@@ -161,12 +163,19 @@ class LLMService:
     
     def _initialize_providers(self):
         """Initialize available LLM providers."""
-        # Initialize OpenRouter provider
-        if hasattr(settings, 'openrouter_api_key') and settings.openrouter_api_key:
-            self.providers["openrouter"] = OpenRouterProvider(
-                api_key=settings.openrouter_api_key
-            )
-            logger.info("OpenRouter provider initialized")
+        for provider_name, config in PROVIDER_CONFIGS.items():
+            api_key = getattr(settings, config["env_key"], None)
+            if api_key:
+                try:
+                    self.providers[provider_name] = OpenAICompatibleProvider(
+                        api_key=api_key,
+                        base_url=config["base_url"],
+                        model=config["default_model"],
+                        provider_name=provider_name
+                    )
+                    logger.info(f"{provider_name.capitalize()} provider initialized")
+                except Exception as e:
+                    logger.error(f"Failed to initialize {provider_name} provider: {str(e)}")
     
     def is_provider_available(self, provider: str) -> bool:
         """
@@ -188,6 +197,39 @@ class LLMService:
             List of provider names
         """
         return list(self.providers.keys())
+    
+    def get_provider_info(self, provider: str) -> Dict[str, Any]:
+        """
+        Get information about a specific provider.
+        
+        Args:
+            provider: Provider name
+            
+        Returns:
+            Provider information dictionary
+        """
+        if provider not in PROVIDER_CONFIGS:
+            raise ValidationError(f"Unknown provider: {provider}")
+        
+        config = PROVIDER_CONFIGS[provider]
+        return {
+            "name": provider,
+            "base_url": config["base_url"],
+            "default_model": config["default_model"],
+            "available": self.is_provider_available(provider)
+        }
+    
+    def get_all_providers_info(self) -> Dict[str, Dict[str, Any]]:
+        """
+        Get information about all providers.
+        
+        Returns:
+            Dictionary of provider information
+        """
+        return {
+            provider: self.get_provider_info(provider)
+            for provider in PROVIDER_CONFIGS.keys()
+        }
     
     async def parse_docker_registry_page(
         self,
@@ -217,7 +259,11 @@ class LLMService:
             
             # Use default provider if not specified
             if not provider:
-                provider = "openrouter"  # Default to OpenRouter
+                provider = settings.default_llm_provider or "openai"
+            
+            # Check if provider is valid
+            if provider not in PROVIDER_CONFIGS:
+                raise ValidationError(f"Unknown provider: {provider}")
             
             # Check if provider is available
             if not self.is_provider_available(provider):

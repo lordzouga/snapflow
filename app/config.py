@@ -39,8 +39,10 @@ class Settings(BaseSettings):
     allowed_headers: List[str] = ["*"]
     
     # LLM Providers
+    openai_api_key: Optional[str] = None
+    deepseek_api_key: Optional[str] = None
     openrouter_api_key: Optional[str] = None
-    default_llm_provider: str = "openrouter"
+    default_llm_provider: str = "deepseek"
     
     # AWS
     aws_default_region: str = "us-east-1"
