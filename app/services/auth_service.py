@@ -85,7 +85,7 @@ class AuthService:
                 password_hash=get_password_hash(user_data.password),
                 full_name=user_data.full_name,
                 is_active=True,
-                is_verified=False
+                is_verified=False  # Always start as unverified
             )
             
             # Generate email verification token

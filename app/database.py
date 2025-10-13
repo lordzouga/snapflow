@@ -40,8 +40,8 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False
 )
 
-# Base class for models
-Base = declarative_base()
+# Import Base from models to ensure single source of truth
+from app.models.base import Base
 
 # Metadata for migrations
 metadata = MetaData()
@@ -78,7 +78,13 @@ async def init_db():
     """
     try:
         # Import all models to ensure they are registered with Base
-        from app.models import user, aws, docker, conversion, marketplace, job
+        # Import here to avoid circular imports
+        import app.models.user
+        import app.models.aws
+        import app.models.docker
+        import app.models.conversion
+        import app.models.marketplace
+        import app.models.job
         
         # Create tables
         async with async_engine.begin() as conn:

@@ -147,9 +147,10 @@ async def get_current_verified_user(
         The user if verified
         
     Raises:
-        HTTPException: If user is not verified
+        HTTPException: If user is not verified and verification is enforced
     """
-    if not current_user.get("is_verified"):
+    # Only check email verification if it's enforced
+    if settings.enforce_email_verification and not current_user.get("is_verified"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email not verified"

@@ -1,0 +1,17 @@
+# SnapFlow CLI Requirements
+# Install with: pip install -r requirements-cli.txt
+
+# Core HTTP library
+requests>=2.31.0
+
+# Rich library for beautiful CLI output
+rich>=13.0.0
+
+# Optional: For better password handling
+getpass>=0.1
+
+# Development dependencies (optional)
+# pytest>=7.0.0
+# pytest-cov>=4.0.0
+# black>=23.0.0
+# flake8>=6.0.0

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
     algorithm: str = "HS256"
+    enforce_email_verification: bool = False
     
     # Encryption
     encryption_key: str
